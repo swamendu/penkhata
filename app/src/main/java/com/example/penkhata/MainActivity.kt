@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.29 · crm polish"
+const val APP_VERSION = "9.30 · billing guards"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3306,7 +3306,7 @@ fun InvoiceScreen(isQuote: Boolean) {
             }
             if(showCustomers) {
                 OutlinedTextField(custQuery, { custQuery = it; custResults = searchCustomers(ctx, it, 20) },
-                    label={Text("Phone or name")}, modifier=Modifier.fillMaxWidth(),
+                    label={Text("Name, phone or GSTIN")}, modifier=Modifier.fillMaxWidth(),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
                     keyboardActions=KeyboardActions(onSearch={ custResults = searchCustomers(ctx, custQuery, 20) }))
                 Text(if(custQuery.length < 2) "Type at least 2 characters - searches the whole customer list" else "${custResults.size} shown", fontSize = 9.sp, color = Color.Gray)
@@ -3588,6 +3588,7 @@ fun InvoiceScreen(isQuote: Boolean) {
             val sName = prefs.getString("sName", "") ?: ""
             if(sName.isEmpty()) Toast.makeText(ctx, "Setup Settings First!", Toast.LENGTH_SHORT).show()
             else if(items.isEmpty()) Toast.makeText(ctx, "Add at least one item", Toast.LENGTH_SHORT).show()
+            else if(!isQuote && bPhone.trim().length < 10) Toast.makeText(ctx, "A phone number is needed to bill - every sale belongs to a customer", Toast.LENGTH_LONG).show()
             else if(finOn && finLender.isBlank()) Toast.makeText(ctx, "Choose the lender", Toast.LENGTH_SHORT).show()
             else if(finOn && disbAmt <= 0.5) Toast.makeText(ctx, "Enter the disbursement from the Delivery Order", Toast.LENGTH_LONG).show()
             else if(finOn && Math.abs(calc.paid - Math.ceil((calc.grand - disbAmt).coerceAtLeast(0.0))) >= 0.005) {
@@ -4780,7 +4781,11 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
             AutoSuggestField(
                 label = "Model",
                 value = lModel,
-                onValueChange = { lModel = it },
+                onValueChange = { v ->
+                    // a variant and a SKU belong to one model, so a new model starts clean
+                    if(v.trim() != lModel.trim()) { lVariant = ""; lSku = ""; lHsn = "" }
+                    lModel = v
+                },
                 options = brandModels,
                 onPick = { picked ->
                     lModel = picked
@@ -7308,8 +7313,8 @@ fun searchCustomers(ctx: Context, query: String, limit: Int = 20): List<BuyerInf
     val out = mutableListOf<BuyerInfo>()
     try {
         db(ctx).readableDatabase.rawQuery(
-            "SELECT name,addr1,addr2,lmk,pin,phone,gst,state FROM customers WHERE phone LIKE ? OR name LIKE ? ORDER BY lastMs DESC LIMIT ?",
-            arrayOf(q + "%", "%" + q + "%", limit.toString())).use { c ->
+            "SELECT name,addr1,addr2,lmk,pin,phone,gst,state FROM customers WHERE phone LIKE ? OR name LIKE ? OR gst LIKE ? ORDER BY lastMs DESC LIMIT ?",
+            arrayOf(q + "%", "%" + q + "%", "%" + q + "%", limit.toString())).use { c ->
             while(c.moveToNext()) out.add(BuyerInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "",
                 c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "", c.getString(7) ?: ""))
         }
