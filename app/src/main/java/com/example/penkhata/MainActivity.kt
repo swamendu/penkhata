@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.25 · lazy lists"
+const val APP_VERSION = "9.26 · summary table"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1308,7 +1308,7 @@ fun MainAppScreen() {
     remember { healPrefTypes(prefs) }
     LaunchedEffect(Unit) {
         if(!prefBool(prefs, "customersRebuilt", false)) {
-            val n = withContext(Dispatchers.IO) { rebuildCustomersFromBills(ctx) }
+            val n = withContext(Dispatchers.IO) { rebuildCustomersFromBills(ctx); rebuildSalesDay(ctx) }
             prefs.edit().putBoolean("customersRebuilt", true).apply()
             if(n > 0) Toast.makeText(ctx, "Customers rebuilt from your bills: " + countRows(ctx, "customers"), Toast.LENGTH_LONG).show()
         }
@@ -1782,12 +1782,22 @@ fun SalesReportScreen() {
     val rows by produceState(initialValue = emptyList<SaleRow>(), monthStart) {
         value = withContext(Dispatchers.IO) { loadSalesRows(ctx, monthStart, monthEnd) }
     }
+    // the summary is rebuilt the first time the screen finds it empty, then read in its place
+    val dayRows by produceState(initialValue = emptyList<DayBrand>(), monthStart) {
+        val from = SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(monthStart))
+        val to = SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(monthEnd))
+        value = withContext(Dispatchers.IO) {
+            if(salesDayIsEmpty(ctx)) rebuildSalesDay(ctx)
+            loadSalesDay(ctx, from, to)
+        }
+    }
 
-    val units = rows.sumOf { it.qty }
-    val value = rows.sumOf { it.amount }
+    // from the summary table when it has the month, so the header never walks the bills
+    val units = if(dayRows.isNotEmpty()) dayRows.sumOf { it.units } else rows.sumOf { it.qty }
+    val value = if(dayRows.isNotEmpty()) dayRows.sumOf { it.value } else rows.sumOf { it.amount }
     val bills = rows.map { it.inv }.distinct().size
     val brands = remember(rows) { rows.groupBy { it.brand }.toList().sortedByDescending { it.second.sumOf { r -> r.amount } } }
-    val days = remember(rows) { rows.groupBy { it.day }.toList().sortedByDescending { it.first } }
+    val days = remember(dayRows) { dayRows.groupBy { it.day }.toList().sortedByDescending { it.first } }
 
     LazyColumn(Modifier.padding(14.dp)) {
         item {
@@ -1820,21 +1830,21 @@ fun SalesReportScreen() {
         }
 
         }
-        if(rows.isEmpty()) item { Text("No sales in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray,
+        if(rows.isEmpty() && dayRows.isEmpty()) item { Text("No sales in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray,
             modifier = Modifier.padding(top = 12.dp)) }
 
         if(tab == "daily") days.forEach { (day, list) ->
             item {
                 Row(Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).padding(vertical = 5.dp, horizontal = 8.dp), Arrangement.SpaceBetween) {
                     Text(day, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-                    Text(list.sumOf { it.qty }.toInt().toString() + " units  \u00b7  \u20b9" + inr(list.sumOf { it.amount }),
+                    Text(list.sumOf { it.units }.toInt().toString() + " units  \u00b7  \u20b9" + inr(list.sumOf { it.value }),
                         fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 }
             }
-            items(list.groupBy { it.brand }.toList().sortedByDescending { it.second.sumOf { r -> r.amount } }) { (b, l) ->
+            items(list.sortedByDescending { it.value }) { d ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 8.dp), Arrangement.SpaceBetween) {
-                    Text(b, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text(l.sumOf { it.qty }.toInt().toString() + "  \u00b7  \u20b9" + inr(l.sumOf { it.amount }), fontSize = 10.sp)
+                    Text(d.brand, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(d.units.toInt().toString() + "  \u00b7  \u20b9" + inr(d.value), fontSize = 10.sp)
                 }
             }
         }
@@ -1883,8 +1893,8 @@ fun SalesReportScreen() {
                             data.add(emptyList())
                             data.add(listOf("Date", "Brand", "Units", "Value"))
                             days.sortedBy { it.first }.forEach { (d, l) ->
-                                l.groupBy { it.brand }.forEach { (b, ll) ->
-                                    data.add(listOf(d, b, ll.sumOf { r -> r.qty }.toInt(), Math.round(ll.sumOf { r -> r.amount } * 100.0) / 100.0))
+                                l.forEach { db2 ->
+                                    data.add(listOf(d, db2.brand, db2.units.toInt(), Math.round(db2.value * 100.0) / 100.0))
                                 }
                             }
                             data.add(emptyList())
@@ -2468,7 +2478,7 @@ fun ImportScreen() {
                             try { runImport(ctx, prefs, p) { a, b -> progress = a to b } }
                             catch(e: Exception) { ImportResult(message = "Import failed: " + (e.message ?: "unknown")) }
                         }
-                        withContext(Dispatchers.IO) { rebuildCustomersFromBills(ctx) }
+                        withContext(Dispatchers.IO) { rebuildCustomersFromBills(ctx); rebuildSalesDay(ctx) }
                         done = res; busy = false
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("IMPORT " + p.bills.size + " BILLS") }
@@ -6256,6 +6266,77 @@ fun savePriceDrop(ctx: Context, d: PriceDrop): Long {
     } catch(e: Exception) { -1L }
 }
 
+// ---------------------------------------------------------------- daily summary
+// Every report used to walk every bill. This table is written once when the bills change, and read
+// in its place: 365 days x 8 brands stays a few thousand rows however many bills the shop has.
+fun rebuildSalesDay(ctx: Context): Int {
+    return try {
+        val dbh = db(ctx).writableDatabase
+        val agg = HashMap<String, DoubleArray>()   // "day|brand" -> units, value, cogs
+        dbh.rawQuery("SELECT IFNULL(date,''), IFNULL(cogs,0), IFNULL(lines,'') FROM bills " +
+            "WHERE IFNULL(quote,0) = 0 AND IFNULL(cancelled,0) = 0", null).use { c ->
+            while(c.moveToNext()) {
+                val day = (c.getString(0) ?: "").take(10)
+                if(day.isBlank()) continue
+                val cogs = c.getDouble(1)
+                val arr = try { org.json.JSONArray(c.getString(2) ?: "[]") } catch(e: Exception) { org.json.JSONArray() }
+                val units = HashMap<String, Double>()
+                val amount = HashMap<String, Double>()
+                var sum = 0.0
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val qty = o.optDouble("qty", 1.0)
+                    val amt = qty * o.optDouble("rate", 0.0)
+                    val b = o.optString("brand").ifBlank { "OTHER" }.uppercase(Locale.ENGLISH)
+                    units[b] = (units[b] ?: 0.0) + qty
+                    amount[b] = (amount[b] ?: 0.0) + amt
+                    sum += amt
+                }
+                for(b in amount.keys) {
+                    val row = agg.getOrPut(day + "|" + b) { DoubleArray(3) }
+                    row[0] += units[b] ?: 0.0
+                    row[1] += amount[b] ?: 0.0
+                    row[2] += cogs * (if(sum > 0) (amount[b] ?: 0.0) / sum else 0.0)
+                }
+            }
+        }
+        dbh.beginTransaction()
+        try {
+            dbh.delete("sales_day", null, null)
+            for((k, v) in agg) {
+                val parts = k.split("|")
+                if(parts.size < 2) continue
+                val cv = android.content.ContentValues()
+                cv.put("day", parts[0]); cv.put("brand", parts[1])
+                cv.put("units", v[0]); cv.put("value", v[1]); cv.put("cogs", v[2])
+                dbh.insertWithOnConflict("sales_day", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            dbh.setTransactionSuccessful()
+        } finally { dbh.endTransaction() }
+        agg.size
+    } catch(e: Exception) { -1 }
+}
+
+data class DayBrand(val day: String, val brand: String, val units: Double, val value: Double)
+
+fun loadSalesDay(ctx: Context, fromDay: String, toDay: String): List<DayBrand> {
+    val out = mutableListOf<DayBrand>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT day, brand, IFNULL(units,0), IFNULL(value,0) FROM sales_day WHERE day >= ? AND day <= ? ORDER BY day DESC",
+            arrayOf(fromDay, toDay)).use { c ->
+            while(c.moveToNext()) out.add(DayBrand(c.getString(0) ?: "", c.getString(1) ?: "", c.getDouble(2), c.getDouble(3)))
+        }
+    } catch(e: Exception) { }
+    return out
+}
+
+fun salesDayIsEmpty(ctx: Context): Boolean {
+    return try {
+        db(ctx).readableDatabase.rawQuery("SELECT COUNT(*) FROM sales_day", null).use { c -> c.moveToNext() && c.getInt(0) == 0 }
+    } catch(e: Exception) { true }
+}
+
 // ---------------------------------------------------------------- margin
 // The number a shop actually needs: what came in, minus what it cost, plus what the brand owes,
 // minus what the shop itself gave away. A scheme that pays 3,500 but costs 700 is not 3,500 of income.
@@ -7396,6 +7477,11 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_claims_bill ON scheme_claims(billMs)")
+            // one row per day per brand, written when the bills change, read by every report.
+            // A year of heavy trading is a few thousand rows, whatever the bill count.
+            db.execSQL("""CREATE TABLE IF NOT EXISTS sales_day(day TEXT, brand TEXT, units REAL DEFAULT 0,
+                value REAL DEFAULT 0, cogs REAL DEFAULT 0, bills INTEGER DEFAULT 0, PRIMARY KEY(day, brand))""")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sales_day ON sales_day(day)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_customers_last ON customers(lastMs)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_units_grn ON units(grnId)")
             db.execSQL("""CREATE TABLE IF NOT EXISTS skus(sku TEXT PRIMARY KEY, brand TEXT, category TEXT, model TEXT,
