@@ -3635,7 +3635,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }
             Divider()
         }
-        Spacer(Modifier.height(50.dp))
+        item { Spacer(Modifier.height(50.dp)) }
     }
 }
 
