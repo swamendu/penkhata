@@ -1893,8 +1893,8 @@ fun SalesReportScreen() {
                             data.add(emptyList())
                             data.add(listOf("Date", "Brand", "Units", "Value"))
                             days.sortedBy { it.first }.forEach { (d, l) ->
-                                l.groupBy { it.brand }.forEach { (b, ll) ->
-                                    data.add(listOf(d, b, ll.sumOf { r -> r.qty }.toInt(), Math.round(ll.sumOf { r -> r.amount } * 100.0) / 100.0))
+                                l.forEach { db2 ->
+                                    data.add(listOf(d, db2.brand, db2.units.toInt(), Math.round(db2.value * 100.0) / 100.0))
                                 }
                             }
                             data.add(emptyList())
