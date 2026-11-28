@@ -3842,7 +3842,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                     mineBills.take(30).forEach { b ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.SpaceBetween) {
                             Column(Modifier.weight(1f)) {
-                                Text(b.date + "  \u00b7  " + b.inv, fontSize = 9.sp, maxLines = 1)
+                                Text(b.date + "  \u00b7  " + b.invNo, fontSize = 9.sp, maxLines = 1)
                                 if(b.balance > 0.5) Text("due \u20b9" + inr(b.balance), fontSize = 8.sp, color = Color.Red)
                                 else Text("paid", fontSize = 8.sp, color = Color(0xFF2E7D32))
                             }
