@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.31.1 · restore fix"
+const val APP_VERSION = "9.32 · ledger statements"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3813,11 +3813,61 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
     var a by rememberSaveable { mutableStateOf("") }; var d by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
+    var openParty by remember { mutableStateOf<String?>(null) }
+    var showAllParties by remember { mutableStateOf(false) }
     val (entries, loadingEntries) = loadState(emptyList<LedgerEntry>(), reload) { withContext(Dispatchers.IO) { loadLedger(ctx) } }
     val (invoices, loadingInvoices) = loadState(emptyList<InvoiceRec>(), reload) { withContext(Dispatchers.IO) { loadInvoices(ctx) } }
     val accounts = partyAccounts(entries, invoices)
     val outstanding = accounts.sumOf { it.net }
     val shown = entries.filter { filter.isBlank() || it.party.trim().equals(filter, true) }.reversed()
+    if(openParty != null) {
+        val who = openParty!!
+        val mineBills = invoices.filter { it.buyer.trim().equals(who, true) }.sortedByDescending { it.whenMs }
+        val mineEntries = entries.filter { it.party.trim().equals(who, true) }.reversed()
+        val net = mineBills.sumOf { it.balance } + mineEntries.filter { it.type == "DEBIT" }.sumOf { it.amount } -
+                  mineEntries.filter { it.type == "CREDIT" }.sumOf { it.amount }
+        AlertDialog(
+            onDismissRequest = { openParty = null },
+            title = { Text(who) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("Balance", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("\u20b9" + inr(net), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = if(net > 0.5) Color.Red else Color(0xFF2E7D32))
+                }
+                Spacer(Modifier.height(6.dp))
+                if(mineBills.isEmpty() && mineEntries.isEmpty()) Text("Nothing recorded for this party yet.", fontSize = 10.sp, color = Color.Gray)
+                if(mineBills.isNotEmpty()) {
+                    Text("BILLS", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    mineBills.take(30).forEach { b ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) {
+                                Text(b.date + "  \u00b7  " + b.invNo, fontSize = 9.sp, maxLines = 1)
+                                if(b.balance > 0.5) Text("due \u20b9" + inr(b.balance), fontSize = 8.sp, color = Color.Red)
+                                else Text("paid", fontSize = 8.sp, color = Color(0xFF2E7D32))
+                            }
+                            Text("\u20b9" + inr(b.total), fontSize = 9.sp)
+                        }
+                    }
+                }
+                if(mineEntries.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("KHATA", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    mineEntries.take(30).forEach { e ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) {
+                                Text(e.date + "  \u00b7  " + e.desc.ifBlank { e.type }, fontSize = 9.sp, maxLines = 1)
+                            }
+                            Text((if(e.type == "DEBIT") "+" else "\u2212") + "\u20b9" + inr(e.amount), fontSize = 9.sp,
+                                color = if(e.type == "DEBIT") Color.Red else Color(0xFF2E7D32))
+                        }
+                    }
+                }
+            } },
+            confirmButton = { TextButton(onClick = { filter = who; openParty = null }) { Text("FILTER LIST") } },
+            dismissButton = { TextButton(onClick = { openParty = null }) { Text("CLOSE") } })
+    }
+
     LazyColumn(Modifier.padding(16.dp)) {
         item {
         Text("LEDGER", fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -3831,34 +3881,56 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }
             Text("Manual khata plus unpaid balances on bills", fontSize = 10.sp)
         }}
-        if(accounts.isNotEmpty()) Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(16.dp)) {
-            Text("Parties", fontWeight = FontWeight.Bold)
-            Divider(Modifier.padding(vertical = 5.dp))
-            accounts.forEach { acc ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clickable { filter = if(filter == acc.party) "" else acc.party }) {
-                        Text(acc.party, fontWeight = FontWeight.Bold, maxLines = 1)
-                        val age = partyAgeDays(entries, invoices, acc.party, System.currentTimeMillis())
-                        val ageText = when {
-                            acc.net <= 0.004 -> ""
-                            age >= 90 -> "  \u00b7  oldest ${age}d"
-                            age >= 60 -> "  \u00b7  oldest ${age}d"
-                            age >= 30 -> "  \u00b7  oldest ${age}d"
-                            age > 0 -> "  \u00b7  ${age}d"
-                            else -> "  \u00b7  today"
-                        }
-                        Text("Bills due \u20b9${fmt(acc.billDue)}  \u00b7  khata \u20b9${fmt(acc.manual)}" + ageText,
-                             fontSize = 10.sp,
-                             color = if(age >= 60 && acc.net > 0.004) Color.Red else Color.Unspecified)
-                    }
-                    Text("\u20b9${fmt(acc.net)}", color = if(acc.net > 0.004) Color.Red else Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
-                    if(acc.net > 0.004) IconButton(onClick = { shareReminder(ctx, acc.party, acc.net, prefs.getString("sName","") ?: "") }) {
-                        Icon(Icons.Default.Share, "Remind")
+        }
+        item {
+            // who has owed longest, before who owes most
+            val nowMs = System.currentTimeMillis()
+            val dues = invoices.filter { it.balance > 0.5 }
+            fun ageOf(ms: Long): Int = ((nowMs - ms) / 86400000L).toInt()
+            val buckets = listOf(
+                "0-30 days" to dues.filter { ageOf(it.whenMs) <= 30 }.sumOf { it.balance },
+                "31-60 days" to dues.filter { ageOf(it.whenMs) in 31..60 }.sumOf { it.balance },
+                "61-90 days" to dues.filter { ageOf(it.whenMs) in 61..90 }.sumOf { it.balance },
+                "over 90 days" to dues.filter { ageOf(it.whenMs) > 90 }.sumOf { it.balance })
+            if(dues.isNotEmpty()) Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(12.dp)) {
+                Text("RECEIVABLE BY AGE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                buckets.forEach { (label, amt) ->
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                        Text(label, fontSize = 10.sp, color = Color.Gray)
+                        Text("\u20b9" + inr(amt), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            color = if(label == "over 90 days" && amt > 0.5) Color.Red else Color(0xFF1A1A1A))
                     }
                 }
-                Divider()
+            }}
+        }
+        if(accounts.isNotEmpty()) item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("PARTIES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                TextButton(onClick = { showAllParties = !showAllParties }) {
+                    Text(if(showAllParties) "SHOW FEWER" else "SHOW ALL " + accounts.size, fontSize = 9.sp)
+                }
             }
-        }}
+            Divider()
+        }
+        if(accounts.isNotEmpty()) items(if(showAllParties) accounts else accounts.take(20), key = { it.party }) { acc ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable { openParty = acc.party }) {
+                    Text(acc.party, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
+                    val age = partyAgeDays(entries, invoices, acc.party, System.currentTimeMillis())
+                    Text("bills \u20b9" + fmt(acc.billDue) + "  \u00b7  khata \u20b9" + fmt(acc.manual) +
+                         (if(acc.net > 0.004) "  \u00b7  " + age.toString() + "d" else ""),
+                        fontSize = 9.sp,
+                        color = if(age >= 60 && acc.net > 0.004) Color.Red else Color.Gray, maxLines = 1)
+                }
+                Text("\u20b9" + fmt(acc.net), color = if(acc.net > 0.004) Color.Red else Color(0xFF2E7D32),
+                    fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                if(acc.net > 0.004) IconButton(onClick = { shareReminder(ctx, acc.party, acc.net, prefs.getString("sName","")?:"") }) {
+                    Icon(Icons.Default.Share, "Remind")
+                }
+            }
+            Divider(color = Color(0x14000000))
+        }
+        item {
         Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
             Text("Add Entry", fontWeight = FontWeight.Bold)
             OutlinedTextField(p, {p=it}, label={Text("Party")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
@@ -3880,12 +3952,12 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 }
             }, modifier=Modifier.fillMaxWidth()) { Text("ADD") }
         }}
-        if(filter.isNotBlank()) {
+        }
+        if(filter.isNotBlank()) item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Showing: $filter", fontWeight = FontWeight.Bold)
                 TextButton(onClick = { filter = "" }) { Text("SHOW ALL") }
             }
-        }
         }
         items(shown, key = { it.id }) {
             Row(Modifier.padding(8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
