@@ -1550,6 +1550,17 @@ fun BillsScreen() {
         }
     }
     val months = remember(inPeriod) { monthBuckets(inPeriod) }
+    // the year heading and its months as one flat list, so each row is its own lazy item
+    val monthRowsFlat = remember(months) {
+        val out = mutableListOf<Pair<String, BillBucket?>>()
+        var lastYear = ""
+        for(m in months) {
+            val year = m.key.substring(0, 4)
+            if(year != lastYear) { lastYear = year; out.add(year to null) }
+            out.add("" to m)
+        }
+        out
+    }
     val monthRows = remember(all, openMonth) {
         openMonth?.let { m -> all.filter { it.ms >= m.startMs && it.ms < m.endMs } } ?: emptyList()
     }
@@ -1702,19 +1713,8 @@ fun BillsScreen() {
         } else if(months.isEmpty()) {
             item { Text("No bills yet.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp)) }
         } else {
-            // the year heading and its months, flattened so each row is its own lazy item
-            val rows = remember(months) {
-                val out = mutableListOf<Pair<String, BillBucket?>>()
-                var lastYear = ""
-                for(m in months) {
-                    val year = m.key.substring(0, 4)
-                    if(year != lastYear) { lastYear = year; out.add(year to null) }
-                    out.add("" to m)
-                }
-                out
-            }
-            items(rows.size) { idx ->
-                val (year, m) = rows[idx]
+            items(monthRowsFlat.size) { idx ->
+                val (year, m) = monthRowsFlat[idx]
                 if(m == null) {
                     Text(year, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
