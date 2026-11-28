@@ -3930,6 +3930,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }
             Divider(color = Color(0x14000000))
         }
+        item {
         Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
             Text("Add Entry", fontWeight = FontWeight.Bold)
             OutlinedTextField(p, {p=it}, label={Text("Party")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
@@ -3951,12 +3952,12 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 }
             }, modifier=Modifier.fillMaxWidth()) { Text("ADD") }
         }}
-        if(filter.isNotBlank()) {
+        }
+        if(filter.isNotBlank()) item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Showing: $filter", fontWeight = FontWeight.Bold)
                 TextButton(onClick = { filter = "" }) { Text("SHOW ALL") }
             }
-        }
         }
         items(shown, key = { it.id }) {
             Row(Modifier.padding(8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
