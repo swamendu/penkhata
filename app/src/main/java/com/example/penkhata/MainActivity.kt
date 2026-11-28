@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.30 · billing guards"
+const val APP_VERSION = "9.31 · supplier payments"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1435,6 +1435,7 @@ fun MainAppScreen() {
         "salesreport" -> SalesReportScreen()
         "schemes" -> SchemeScreen()
         "margin" -> MarginScreen()
+        "supplierpay" -> SupplierPayScreen()
         else -> SettingsScreen(hasPin(prefs), onDataChanged = { dataVersion++ },
             onPinSave = { new -> storePin(prefs, new); hasPinState = hasPin(prefs) }, startTab = settingsStart)
             }}}
@@ -1458,6 +1459,7 @@ fun MainAppScreen() {
                     "salesreport" to "Sales report",
                     "schemes" to "Schemes",
                     "margin" to "Margin",
+                    "supplierpay" to "Supplier payments",
                     "settings" to "Settings"
                 ).forEach { (id, label) ->
                     Text(label, fontSize = 14.sp, modifier = Modifier.fillMaxWidth()
@@ -2466,6 +2468,125 @@ fun MarginScreen() {
             modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(40.dp))
     }
+}
+
+// ---------------------------------------------------------------- supplier payments screen
+@Composable
+fun SupplierPayScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var reload by remember { mutableStateOf(0) }
+    var paying by remember { mutableStateOf<SupplierDue?>(null) }
+    val dues by produceState(initialValue = emptyList<SupplierDue>(), reload) {
+        value = withContext(Dispatchers.IO) { loadSupplierDues(ctx) }
+    }
+    val totalDue = dues.sumOf { it.outstanding }
+
+    if(paying != null) {
+        val d = paying!!
+        var amount by remember(d.distributor) { mutableStateOf(if(d.outstanding > 0) d.outstanding.toString() else "") }
+        var mode by remember(d.distributor) { mutableStateOf("NEFT") }
+        var ref by remember(d.distributor) { mutableStateOf("") }
+        var onAccount by remember(d.distributor) { mutableStateOf(false) }
+        val grns = remember(d.distributor) { loadGrnsFor(ctx, d.distributor) }
+        var grnId by remember(d.distributor) { mutableStateOf(grns.firstOrNull()?.first ?: 0L) }
+        AlertDialog(
+            onDismissRequest = { paying = null },
+            title = { Text(d.distributor) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Outstanding \u20b9" + inr(d.outstanding) + (if(d.unapplied > 0.5) "  \u00b7  \u20b9" + inr(d.unapplied) + " unapplied" else ""),
+                    fontSize = 10.sp, color = Color.Gray)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { onAccount = false }, modifier = Modifier.weight(1f).padding(end = 4.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if(!onAccount) Color(0xFF2E7D32) else Color.Transparent)) {
+                        Text("ONE CHALLAN", fontSize = 9.sp, color = if(!onAccount) Color.White else Color.Black)
+                    }
+                    OutlinedButton(onClick = { onAccount = true }, modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if(onAccount) Color(0xFF2E7D32) else Color.Transparent)) {
+                        Text("LUMP SUM", fontSize = 9.sp, color = if(onAccount) Color.White else Color.Black)
+                    }
+                }
+                if(!onAccount) {
+                    Text("Which challan", fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+                    grns.take(12).forEach { (id, label) ->
+                        val on = grnId == id
+                        OutlinedButton(onClick = { grnId = id }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF1565C0) else Color.Transparent)) {
+                            Text(label, fontSize = 9.sp, color = if(on) Color.White else Color.Black, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Text("A lump sum sits on the distributor's account until you apply it to a challan.",
+                        fontSize = 8.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
+                }
+                OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Amount \u20b9") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Row(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { mode = if(mode == "NEFT") "CASH" else if(mode == "CASH") "UPI" else "NEFT" },
+                        modifier = Modifier.weight(1f)) { Text(mode, fontSize = 10.sp) }
+                    Spacer(Modifier.width(5.dp))
+                    OutlinedTextField(ref, { ref = it }, label = { Text("UTR / Ref") }, modifier = Modifier.weight(1.4f), singleLine = true)
+                }
+                val amt = amount.toDoubleOrNull() ?: 0.0
+                if(amt > d.outstanding + 0.5 && !onAccount) Text(
+                    "\u26a0 more than the outstanding - the rest will sit as unapplied",
+                    fontSize = 8.sp, color = Color(0xFFB26A00))
+            } },
+            confirmButton = { TextButton(onClick = {
+                val amt = amount.toDoubleOrNull() ?: 0.0
+                if(amt <= 0.0) { Toast.makeText(ctx, "Enter an amount", Toast.LENGTH_SHORT).show(); return@TextButton }
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        saveGrnPayment(ctx, GrnPayment(0L, if(onAccount) 0L else grnId, d.distributor,
+                            System.currentTimeMillis(), amt, mode, ref.trim(), "", if(onAccount) "ON_ACCOUNT" else "CHALLAN"))
+                    }
+                    paying = null; reload++
+                    Toast.makeText(ctx, "Payment recorded", Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("SAVE") } },
+            dismissButton = { TextButton(onClick = { paying = null }) { Text("CANCEL") } })
+    }
+
+    LazyColumn(Modifier.padding(14.dp)) {
+        item {
+            Text("SUPPLIER PAYMENTS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("\u20b9" + inr(totalDue) + " owed to " + dues.count { it.outstanding > 0.5 } + " distributor(s)",
+                fontSize = 10.sp, color = if(totalDue > 0.5) Color.Red else Color.Gray)
+            Spacer(Modifier.height(8.dp))
+        }
+        if(dues.isEmpty()) item { Text("No challans yet. Receive stock and the dues appear here.", fontSize = 11.sp, color = Color.Gray) }
+        items(dues, key = { it.distributor }) { d ->
+            Row(Modifier.fillMaxWidth().clickable { paying = d }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(d.distributor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(d.grns.toString() + " challan(s)  \u00b7  billed \u20b9" + inr(d.billed) +
+                         (if(d.unapplied > 0.5) "  \u00b7  \u20b9" + inr(d.unapplied) + " unapplied" else ""),
+                        fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                    if(d.oldestMs > 0) Text(d.ageDays.toString() + " days since the oldest challan" +
+                        (if(d.overdue) "  \u00b7  past " + d.creditDays + " days" else ""),
+                        fontSize = 8.sp, color = if(d.overdue) Color.Red else Color.Gray)
+                    if(d.overLimit) Text("\u26a0 over the credit limit of \u20b9" + inr(d.creditLimit), fontSize = 8.sp, color = Color(0xFFB26A00))
+                }
+                Text("\u20b9" + inr(d.outstanding), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = if(d.outstanding > 0.5) Color.Red else Color(0xFF2E7D32))
+            }
+            Divider(color = Color(0x14000000))
+        }
+        item { Spacer(Modifier.height(40.dp)) }
+    }
+}
+
+fun loadGrnsFor(ctx: Context, distributor: String): List<Pair<Long, String>> {
+    val out = mutableListOf<Pair<Long, String>>()
+    try {
+        db(ctx).readableDatabase.rawQuery("SELECT id, IFNULL(no,''), IFNULL(date,''), IFNULL(total,0) FROM grn " +
+            "WHERE distributor = ? AND IFNULL(total,0) > 0 ORDER BY createdAt DESC", arrayOf(distributor)).use { c ->
+            while(c.moveToNext()) out.add(c.getLong(0) to (c.getString(1) + "  \u00b7  " + c.getString(2) + "  \u00b7  \u20b9" + inr(c.getDouble(3))))
+        }
+    } catch(e: Exception) { }
+    return out
 }
 
 // ---------------------------------------------------------------- import screen
@@ -6454,6 +6575,86 @@ fun savePriceDrop(ctx: Context, d: PriceDrop): Long {
     } catch(e: Exception) { -1L }
 }
 
+// ---------------------------------------------------------------- supplier payments
+// A payment can settle one challan, or sit on the distributor's account as a lump sum and be
+// applied later. Both are real, and confusing them is how a payable ledger stops reconciling.
+data class GrnPayment(val id: Long, val grnId: Long, val distributor: String, val ms: Long, val amount: Double,
+                      val mode: String, val ref: String, val note: String, val kind: String)
+
+fun loadGrnPayments(ctx: Context, distributor: String = ""): List<GrnPayment> {
+    val out = mutableListOf<GrnPayment>()
+    try {
+        val where = if(distributor.isBlank()) "" else " WHERE distributor = ?"
+        val args = if(distributor.isBlank()) null else arrayOf(distributor)
+        db(ctx).readableDatabase.rawQuery("SELECT id, IFNULL(grnId,0), IFNULL(distributor,''), IFNULL(ms,0), IFNULL(amount,0), " +
+            "IFNULL(mode,'NEFT'), IFNULL(ref,''), IFNULL(note,''), IFNULL(kind,'CHALLAN') FROM grn_payments" + where + " ORDER BY ms DESC",
+            args).use { c ->
+            while(c.moveToNext()) out.add(GrnPayment(c.getLong(0), c.getLong(1), c.getString(2) ?: "", c.getLong(3),
+                c.getDouble(4), c.getString(5) ?: "NEFT", c.getString(6) ?: "", c.getString(7) ?: "", c.getString(8) ?: "CHALLAN"))
+        }
+    } catch(e: Exception) { }
+    return out
+}
+
+fun saveGrnPayment(ctx: Context, p: GrnPayment): Long {
+    return try {
+        val cv = android.content.ContentValues()
+        cv.put("grnId", p.grnId); cv.put("distributor", p.distributor); cv.put("ms", p.ms); cv.put("amount", p.amount)
+        cv.put("mode", p.mode); cv.put("ref", p.ref); cv.put("note", p.note); cv.put("kind", p.kind)
+        val dbh = db(ctx).writableDatabase
+        if(p.id > 0) { dbh.update("grn_payments", cv, "id = ?", arrayOf(p.id.toString())); p.id }
+        else dbh.insert("grn_payments", null, cv)
+    } catch(e: Exception) { -1L }
+}
+
+data class SupplierDue(val distributor: String, val billed: Double, val paid: Double, val unapplied: Double,
+                       val creditLimit: Double, val creditDays: Int, val oldestMs: Long, val grns: Int) {
+    val outstanding: Double get() = (billed - paid).coerceAtLeast(0.0)
+    val overLimit: Boolean get() = creditLimit > 0.5 && outstanding > creditLimit
+    val ageDays: Int get() = if(oldestMs <= 0) 0 else ((System.currentTimeMillis() - oldestMs) / 86400000L).toInt()
+    val overdue: Boolean get() = creditDays > 0 && ageDays > creditDays
+}
+
+// What the shop owes each distributor, from the challans it has received and the money it has sent.
+fun loadSupplierDues(ctx: Context): List<SupplierDue> {
+    val out = mutableListOf<SupplierDue>()
+    try {
+        val billed = HashMap<String, DoubleArray>()   // total, paid, oldestMs, count
+        db(ctx).readableDatabase.rawQuery("SELECT IFNULL(distributor,''), IFNULL(total,0), IFNULL(createdAt,0) FROM grn " +
+            "WHERE IFNULL(total,0) > 0", null).use { c ->
+            while(c.moveToNext()) {
+                val d = (c.getString(0) ?: "").trim()
+                if(d.isBlank()) continue
+                val row = billed.getOrPut(d) { DoubleArray(4) }
+                row[0] += c.getDouble(1)
+                val at = c.getLong(2)
+                if(row[2] == 0.0 || (at > 0 && at < row[2])) row[2] = at.toDouble()
+                row[3] += 1
+            }
+        }
+        val paidBy = HashMap<String, Double>()
+        val unapplied = HashMap<String, Double>()
+        db(ctx).readableDatabase.rawQuery("SELECT IFNULL(distributor,''), IFNULL(amount,0), IFNULL(kind,'CHALLAN') FROM grn_payments", null).use { c ->
+            while(c.moveToNext()) {
+                val d = (c.getString(0) ?: "").trim()
+                val amt = c.getDouble(1)
+                if((c.getString(2) ?: "CHALLAN") == "CHALLAN") paidBy[d] = (paidBy[d] ?: 0.0) + amt
+                else unapplied[d] = (unapplied[d] ?: 0.0) + amt
+            }
+        }
+        val limits = HashMap<String, Pair<Double, Int>>()
+        db(ctx).readableDatabase.rawQuery("SELECT name, IFNULL(creditLimit,0), IFNULL(creditDays,0) FROM distributors", null).use { c ->
+            while(c.moveToNext()) limits[(c.getString(0) ?: "").trim()] = c.getDouble(1) to c.getInt(2)
+        }
+        for((d, row) in billed) {
+            val lim = limits[d] ?: (0.0 to 0)
+            val paid = (paidBy[d] ?: 0.0) + (unapplied[d] ?: 0.0)
+            out.add(SupplierDue(d, row[0], paid, unapplied[d] ?: 0.0, lim.first, lim.second, row[2].toLong(), row[3].toInt()))
+        }
+    } catch(e: Exception) { }
+    return out.sortedByDescending { it.outstanding }
+}
+
 // ---------------------------------------------------------------- daily summary
 // Every report used to walk every bill. This table is written once when the bills change, and read
 // in its place: 365 days x 8 brands stays a few thousand rows however many bills the shop has.
@@ -7670,6 +7871,9 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_claims_bill ON scheme_claims(billMs)")
             // one row per day per brand, written when the bills change, read by every report.
             // A year of heavy trading is a few thousand rows, whatever the bill count.
+            db.execSQL("""CREATE TABLE IF NOT EXISTS grn_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                grnId INTEGER DEFAULT 0, distributor TEXT DEFAULT '', ms INTEGER DEFAULT 0, amount REAL DEFAULT 0,
+                mode TEXT DEFAULT 'NEFT', ref TEXT DEFAULT '', note TEXT DEFAULT '', kind TEXT DEFAULT 'CHALLAN')""")
             db.execSQL("""CREATE TABLE IF NOT EXISTS sales_day(day TEXT, brand TEXT, units REAL DEFAULT 0,
                 value REAL DEFAULT 0, cogs REAL DEFAULT 0, bills INTEGER DEFAULT 0, PRIMARY KEY(day, brand))""")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_sales_day ON sales_day(day)")
