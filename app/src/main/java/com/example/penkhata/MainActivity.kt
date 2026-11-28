@@ -3822,8 +3822,8 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
     val shown = entries.filter { filter.isBlank() || it.party.trim().equals(filter, true) }.reversed()
     if(openParty != null) {
         val who = openParty!!
-        val mineBills = invoices.filter { it.buyer.trim().equals(who, true) }.sortedByDescending { it.ms }
-        val mineEntries = entries.filter { it.party.trim().equals(who, true) }.sortedByDescending { it.ms }
+        val mineBills = invoices.filter { it.buyer.trim().equals(who, true) }.sortedByDescending { it.whenMs }
+        val mineEntries = entries.filter { it.party.trim().equals(who, true) }.reversed()
         val net = mineBills.sumOf { it.balance } + mineEntries.filter { it.type == "DEBIT" }.sumOf { it.amount } -
                   mineEntries.filter { it.type == "CREDIT" }.sumOf { it.amount }
         AlertDialog(
@@ -3887,10 +3887,10 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             val dues = invoices.filter { it.balance > 0.5 }
             fun ageOf(ms: Long): Int = ((nowMs - ms) / 86400000L).toInt()
             val buckets = listOf(
-                "0-30 days" to dues.filter { ageOf(it.ms) <= 30 }.sumOf { it.balance },
-                "31-60 days" to dues.filter { ageOf(it.ms) in 31..60 }.sumOf { it.balance },
-                "61-90 days" to dues.filter { ageOf(it.ms) in 61..90 }.sumOf { it.balance },
-                "over 90 days" to dues.filter { ageOf(it.ms) > 90 }.sumOf { it.balance })
+                "0-30 days" to dues.filter { ageOf(it.whenMs) <= 30 }.sumOf { it.balance },
+                "31-60 days" to dues.filter { ageOf(it.whenMs) in 31..60 }.sumOf { it.balance },
+                "61-90 days" to dues.filter { ageOf(it.whenMs) in 61..90 }.sumOf { it.balance },
+                "over 90 days" to dues.filter { ageOf(it.whenMs) > 90 }.sumOf { it.balance })
             if(dues.isNotEmpty()) Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(12.dp)) {
                 Text("RECEIVABLE BY AGE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 buckets.forEach { (label, amt) ->
