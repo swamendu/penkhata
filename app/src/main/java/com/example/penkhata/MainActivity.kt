@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.30 · billing guards"
+const val APP_VERSION = "9.31.1 · restore fix"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1145,6 +1145,12 @@ fun bumpInvoiceNo(ctx: Context, prefs: android.content.SharedPreferences) {
     } catch(e: Exception) { }
 }
 
+// A schema statement that fails must not take the rest of the schema with it. The customers table
+// was missing on a phone because one index ran before its table and the catch swallowed the block.
+fun safeExec(db: android.database.sqlite.SQLiteDatabase, sql: String) {
+    try { db.execSQL(sql) } catch(e: Exception) { }
+}
+
 class MainActivity : FragmentActivity() {
     companion object {
         // request codes below 65536: FragmentActivity refuses anything larger, and
@@ -1435,6 +1441,7 @@ fun MainAppScreen() {
         "salesreport" -> SalesReportScreen()
         "schemes" -> SchemeScreen()
         "margin" -> MarginScreen()
+        "supplierpay" -> SupplierPayScreen()
         else -> SettingsScreen(hasPin(prefs), onDataChanged = { dataVersion++ },
             onPinSave = { new -> storePin(prefs, new); hasPinState = hasPin(prefs) }, startTab = settingsStart)
             }}}
@@ -1458,6 +1465,7 @@ fun MainAppScreen() {
                     "salesreport" to "Sales report",
                     "schemes" to "Schemes",
                     "margin" to "Margin",
+                    "supplierpay" to "Supplier payments",
                     "settings" to "Settings"
                 ).forEach { (id, label) ->
                     Text(label, fontSize = 14.sp, modifier = Modifier.fillMaxWidth()
@@ -2466,6 +2474,125 @@ fun MarginScreen() {
             modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(40.dp))
     }
+}
+
+// ---------------------------------------------------------------- supplier payments screen
+@Composable
+fun SupplierPayScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var reload by remember { mutableStateOf(0) }
+    var paying by remember { mutableStateOf<SupplierDue?>(null) }
+    val dues by produceState(initialValue = emptyList<SupplierDue>(), reload) {
+        value = withContext(Dispatchers.IO) { loadSupplierDues(ctx) }
+    }
+    val totalDue = dues.sumOf { it.outstanding }
+
+    if(paying != null) {
+        val d = paying!!
+        var amount by remember(d.distributor) { mutableStateOf(if(d.outstanding > 0) d.outstanding.toString() else "") }
+        var mode by remember(d.distributor) { mutableStateOf("NEFT") }
+        var ref by remember(d.distributor) { mutableStateOf("") }
+        var onAccount by remember(d.distributor) { mutableStateOf(false) }
+        val grns = remember(d.distributor) { loadGrnsFor(ctx, d.distributor) }
+        var grnId by remember(d.distributor) { mutableStateOf(grns.firstOrNull()?.first ?: 0L) }
+        AlertDialog(
+            onDismissRequest = { paying = null },
+            title = { Text(d.distributor) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Outstanding \u20b9" + inr(d.outstanding) + (if(d.unapplied > 0.5) "  \u00b7  \u20b9" + inr(d.unapplied) + " unapplied" else ""),
+                    fontSize = 10.sp, color = Color.Gray)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { onAccount = false }, modifier = Modifier.weight(1f).padding(end = 4.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if(!onAccount) Color(0xFF2E7D32) else Color.Transparent)) {
+                        Text("ONE CHALLAN", fontSize = 9.sp, color = if(!onAccount) Color.White else Color.Black)
+                    }
+                    OutlinedButton(onClick = { onAccount = true }, modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if(onAccount) Color(0xFF2E7D32) else Color.Transparent)) {
+                        Text("LUMP SUM", fontSize = 9.sp, color = if(onAccount) Color.White else Color.Black)
+                    }
+                }
+                if(!onAccount) {
+                    Text("Which challan", fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+                    grns.take(12).forEach { (id, label) ->
+                        val on = grnId == id
+                        OutlinedButton(onClick = { grnId = id }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF1565C0) else Color.Transparent)) {
+                            Text(label, fontSize = 9.sp, color = if(on) Color.White else Color.Black, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Text("A lump sum sits on the distributor's account until you apply it to a challan.",
+                        fontSize = 8.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
+                }
+                OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Amount \u20b9") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                Row(Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { mode = if(mode == "NEFT") "CASH" else if(mode == "CASH") "UPI" else "NEFT" },
+                        modifier = Modifier.weight(1f)) { Text(mode, fontSize = 10.sp) }
+                    Spacer(Modifier.width(5.dp))
+                    OutlinedTextField(ref, { ref = it }, label = { Text("UTR / Ref") }, modifier = Modifier.weight(1.4f), singleLine = true)
+                }
+                val amt = amount.toDoubleOrNull() ?: 0.0
+                if(amt > d.outstanding + 0.5 && !onAccount) Text(
+                    "\u26a0 more than the outstanding - the rest will sit as unapplied",
+                    fontSize = 8.sp, color = Color(0xFFB26A00))
+            } },
+            confirmButton = { TextButton(onClick = {
+                val amt = amount.toDoubleOrNull() ?: 0.0
+                if(amt <= 0.0) { Toast.makeText(ctx, "Enter an amount", Toast.LENGTH_SHORT).show(); return@TextButton }
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        saveGrnPayment(ctx, GrnPayment(0L, if(onAccount) 0L else grnId, d.distributor,
+                            System.currentTimeMillis(), amt, mode, ref.trim(), "", if(onAccount) "ON_ACCOUNT" else "CHALLAN"))
+                    }
+                    paying = null; reload++
+                    Toast.makeText(ctx, "Payment recorded", Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("SAVE") } },
+            dismissButton = { TextButton(onClick = { paying = null }) { Text("CANCEL") } })
+    }
+
+    LazyColumn(Modifier.padding(14.dp)) {
+        item {
+            Text("SUPPLIER PAYMENTS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("\u20b9" + inr(totalDue) + " owed to " + dues.count { it.outstanding > 0.5 } + " distributor(s)",
+                fontSize = 10.sp, color = if(totalDue > 0.5) Color.Red else Color.Gray)
+            Spacer(Modifier.height(8.dp))
+        }
+        if(dues.isEmpty()) item { Text("No challans yet. Receive stock and the dues appear here.", fontSize = 11.sp, color = Color.Gray) }
+        items(dues, key = { it.distributor }) { d ->
+            Row(Modifier.fillMaxWidth().clickable { paying = d }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(d.distributor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(d.grns.toString() + " challan(s)  \u00b7  billed \u20b9" + inr(d.billed) +
+                         (if(d.unapplied > 0.5) "  \u00b7  \u20b9" + inr(d.unapplied) + " unapplied" else ""),
+                        fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                    if(d.oldestMs > 0) Text(d.ageDays.toString() + " days since the oldest challan" +
+                        (if(d.overdue) "  \u00b7  past " + d.creditDays + " days" else ""),
+                        fontSize = 8.sp, color = if(d.overdue) Color.Red else Color.Gray)
+                    if(d.overLimit) Text("\u26a0 over the credit limit of \u20b9" + inr(d.creditLimit), fontSize = 8.sp, color = Color(0xFFB26A00))
+                }
+                Text("\u20b9" + inr(d.outstanding), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = if(d.outstanding > 0.5) Color.Red else Color(0xFF2E7D32))
+            }
+            Divider(color = Color(0x14000000))
+        }
+        item { Spacer(Modifier.height(40.dp)) }
+    }
+}
+
+fun loadGrnsFor(ctx: Context, distributor: String): List<Pair<Long, String>> {
+    val out = mutableListOf<Pair<Long, String>>()
+    try {
+        db(ctx).readableDatabase.rawQuery("SELECT id, IFNULL(no,''), IFNULL(date,''), IFNULL(total,0) FROM grn " +
+            "WHERE distributor = ? AND IFNULL(total,0) > 0 ORDER BY createdAt DESC", arrayOf(distributor)).use { c ->
+            while(c.moveToNext()) out.add(c.getLong(0) to (c.getString(1) + "  \u00b7  " + c.getString(2) + "  \u00b7  \u20b9" + inr(c.getDouble(3))))
+        }
+    } catch(e: Exception) { }
+    return out
 }
 
 // ---------------------------------------------------------------- import screen
@@ -6454,6 +6581,88 @@ fun savePriceDrop(ctx: Context, d: PriceDrop): Long {
     } catch(e: Exception) { -1L }
 }
 
+// ---------------------------------------------------------------- supplier payments
+// A payment can settle one challan, or sit on the distributor's account as a lump sum and be
+// applied later. Both are real, and confusing them is how a payable ledger stops reconciling.
+data class GrnPayment(val id: Long, val grnId: Long, val distributor: String, val ms: Long, val amount: Double,
+                      val mode: String, val ref: String, val note: String, val kind: String)
+
+fun loadGrnPayments(ctx: Context, distributor: String = ""): List<GrnPayment> {
+    val out = mutableListOf<GrnPayment>()
+    try {
+        val where = if(distributor.isBlank()) "" else " WHERE distributor = ?"
+        val args = if(distributor.isBlank()) null else arrayOf(distributor)
+        db(ctx).readableDatabase.rawQuery("SELECT id, IFNULL(grnId,0), IFNULL(distributor,''), IFNULL(ms,0), IFNULL(amount,0), " +
+            "IFNULL(mode,'NEFT'), IFNULL(ref,''), IFNULL(note,''), IFNULL(kind,'CHALLAN') FROM grn_payments" + where + " ORDER BY ms DESC",
+            args).use { c ->
+            while(c.moveToNext()) out.add(GrnPayment(c.getLong(0), c.getLong(1), c.getString(2) ?: "", c.getLong(3),
+                c.getDouble(4), c.getString(5) ?: "NEFT", c.getString(6) ?: "", c.getString(7) ?: "", c.getString(8) ?: "CHALLAN"))
+        }
+    } catch(e: Exception) { }
+    return out
+}
+
+fun saveGrnPayment(ctx: Context, p: GrnPayment): Long {
+    return try {
+        val cv = android.content.ContentValues()
+        cv.put("grnId", p.grnId); cv.put("distributor", p.distributor); cv.put("ms", p.ms); cv.put("amount", p.amount)
+        cv.put("mode", p.mode); cv.put("ref", p.ref); cv.put("note", p.note); cv.put("kind", p.kind)
+        val dbh = db(ctx).writableDatabase
+        if(p.id > 0) { dbh.update("grn_payments", cv, "id = ?", arrayOf(p.id.toString())); p.id }
+        else dbh.insert("grn_payments", null, cv)
+    } catch(e: Exception) { -1L }
+}
+
+data class SupplierDue(val distributor: String, val billed: Double, val paid: Double, val unapplied: Double,
+                       val creditLimit: Double, val creditDays: Int, val oldestMs: Long, val grns: Int) {
+    val outstanding: Double get() = (billed - paid).coerceAtLeast(0.0)
+    val overLimit: Boolean get() = creditLimit > 0.5 && outstanding > creditLimit
+    val ageDays: Int get() = if(oldestMs <= 0) 0 else ((System.currentTimeMillis() - oldestMs) / 86400000L).toInt()
+    val overdue: Boolean get() = creditDays > 0 && ageDays > creditDays
+}
+
+// What the shop owes each distributor, from the challans it has received and the money it has sent.
+fun loadSupplierDues(ctx: Context): List<SupplierDue> {
+    val out = mutableListOf<SupplierDue>()
+    try {
+        val billed = HashMap<String, Double>()
+        val oldest = HashMap<String, Long>()
+        val count = HashMap<String, Int>()
+        db(ctx).readableDatabase.rawQuery("SELECT IFNULL(distributor,''), IFNULL(total,0), IFNULL(createdAt,0) FROM grn " +
+            "WHERE IFNULL(total,0) > 0", null).use { c ->
+            while(c.moveToNext()) {
+                val d = (c.getString(0) ?: "").trim()
+                if(d.isBlank()) continue
+                billed[d] = (billed[d] ?: 0.0) + c.getDouble(1)
+                val at = c.getLong(2)
+                val prev = oldest[d] ?: 0L
+                if(at > 0 && (prev == 0L || at < prev)) oldest[d] = at
+                count[d] = (count[d] ?: 0) + 1
+            }
+        }
+        val paidBy = HashMap<String, Double>()
+        val unapplied = HashMap<String, Double>()
+        db(ctx).readableDatabase.rawQuery("SELECT IFNULL(distributor,''), IFNULL(amount,0), IFNULL(kind,'CHALLAN') FROM grn_payments", null).use { c ->
+            while(c.moveToNext()) {
+                val d = (c.getString(0) ?: "").trim()
+                val amt = c.getDouble(1)
+                if((c.getString(2) ?: "CHALLAN") == "CHALLAN") paidBy[d] = (paidBy[d] ?: 0.0) + amt
+                else unapplied[d] = (unapplied[d] ?: 0.0) + amt
+            }
+        }
+        val limits = HashMap<String, Pair<Double, Int>>()
+        db(ctx).readableDatabase.rawQuery("SELECT name, IFNULL(creditLimit,0), IFNULL(creditDays,0) FROM distributors", null).use { c ->
+            while(c.moveToNext()) limits[(c.getString(0) ?: "").trim()] = c.getDouble(1) to c.getInt(2)
+        }
+        for((d, total) in billed) {
+            val lim = limits[d] ?: (0.0 to 0)
+            val paid = (paidBy[d] ?: 0.0) + (unapplied[d] ?: 0.0)
+            out.add(SupplierDue(d, total, paid, unapplied[d] ?: 0.0, lim.first, lim.second, oldest[d] ?: 0L, count[d] ?: 0))
+        }
+    } catch(e: Exception) { }
+    return out.sortedByDescending { it.outstanding }
+}
+
 // ---------------------------------------------------------------- daily summary
 // Every report used to walk every bill. This table is written once when the bills change, and read
 // in its place: 365 days x 8 brands stays a few thousand rows however many bills the shop has.
@@ -7639,78 +7848,81 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
         healColumns(db, "skus", listOf("modelId" to "INTEGER DEFAULT 0"))
         healColumns(db, "grn", listOf("reversal" to "TEXT DEFAULT ''", "reversedAt" to "INTEGER DEFAULT 0"))
         try {
-            db.execSQL("""CREATE TABLE IF NOT EXISTS stock_adjust(id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS stock_adjust(id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER,
                 model TEXT, brand TEXT, delta INTEGER, reason TEXT, by TEXT, branch TEXT)""")
         } catch(e: Exception) { }
-        try { db.execSQL("CREATE TABLE IF NOT EXISTS models(id INTEGER PRIMARY KEY AUTOINCREMENT, brand TEXT, category TEXT, name TEXT, UNIQUE(brand, name))") } catch(e: Exception) { }
+        try { safeExec(db, "CREATE TABLE IF NOT EXISTS models(id INTEGER PRIMARY KEY AUTOINCREMENT, brand TEXT, category TEXT, name TEXT, UNIQUE(brand, name))") } catch(e: Exception) { }
         try {
-            db.execSQL("""CREATE TABLE IF NOT EXISTS purchases(ms INTEGER PRIMARY KEY, distributor TEXT, invoiceNo TEXT, date TEXT, branch TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS purchases(ms INTEGER PRIMARY KEY, distributor TEXT, invoiceNo TEXT, date TEXT, branch TEXT,
                 taxable REAL DEFAULT 0, gst REAL DEFAULT 0, total REAL DEFAULT 0, creditDays INTEGER DEFAULT 0, note TEXT DEFAULT '')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS purchase_lines(ms INTEGER, model TEXT, brand TEXT, category TEXT, hsn TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS purchase_lines(ms INTEGER, model TEXT, brand TEXT, category TEXT, hsn TEXT,
                 qty INTEGER DEFAULT 0, cost REAL DEFAULT 0, gstRate REAL DEFAULT 18, serials TEXT DEFAULT '')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS grn(id INTEGER PRIMARY KEY AUTOINCREMENT, no TEXT, distributor TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS grn(id INTEGER PRIMARY KEY AUTOINCREMENT, no TEXT, distributor TEXT,
                 brand TEXT, date TEXT, docType TEXT, paperTotal REAL DEFAULT 0, taxable REAL DEFAULT 0, gst REAL DEFAULT 0,
                 total REAL DEFAULT 0, creditDays INTEGER DEFAULT 30, status TEXT DEFAULT 'PENDING', branch TEXT,
                 createdAt INTEGER DEFAULT 0)""")
-            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_grn_no ON grn(distributor, brand, no)")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS grn_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
+            safeExec(db, "CREATE UNIQUE INDEX IF NOT EXISTS idx_grn_no ON grn(distributor, brand, no)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS grn_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
                 sku TEXT, model TEXT, variant TEXT, category TEXT, hsn TEXT, gstRate REAL DEFAULT 18,
                 units INTEGER DEFAULT 0, price REAL DEFAULT 0, taxable REAL DEFAULT 0, identType TEXT DEFAULT 'NONE')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
                 lineId INTEGER, sku TEXT, serial1 TEXT, serial2 TEXT, cost REAL DEFAULT 0, dateIn TEXT,
                 status TEXT DEFAULT 'PENDING', billMs INTEGER DEFAULT 0)""")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_units_serial ON units(serial1)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_units_serial ON units(serial1)")
             // a month of bills, one invoice, a model on the shelf: each of these is a range read
             // only if the column is indexed, otherwise the whole table is scanned every time
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_bills_ms ON bills(ms)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_bills_inv ON bills(inv)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stock_model ON stock(model)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_claims_bill ON scheme_claims(billMs)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_ms ON bills(ms)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_inv ON bills(inv)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_model ON stock(model)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_claims_bill ON scheme_claims(billMs)")
             // one row per day per brand, written when the bills change, read by every report.
             // A year of heavy trading is a few thousand rows, whatever the bill count.
-            db.execSQL("""CREATE TABLE IF NOT EXISTS sales_day(day TEXT, brand TEXT, units REAL DEFAULT 0,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS grn_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                grnId INTEGER DEFAULT 0, distributor TEXT DEFAULT '', ms INTEGER DEFAULT 0, amount REAL DEFAULT 0,
+                mode TEXT DEFAULT 'NEFT', ref TEXT DEFAULT '', note TEXT DEFAULT '', kind TEXT DEFAULT 'CHALLAN')""")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS sales_day(day TEXT, brand TEXT, units REAL DEFAULT 0,
                 value REAL DEFAULT 0, cogs REAL DEFAULT 0, bills INTEGER DEFAULT 0, PRIMARY KEY(day, brand))""")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sales_day ON sales_day(day)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_customers_last ON customers(lastMs)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_units_grn ON units(grnId)")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS skus(sku TEXT PRIMARY KEY, brand TEXT, category TEXT, model TEXT,
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_sales_day ON sales_day(day)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_units_grn ON units(grnId)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS skus(sku TEXT PRIMARY KEY, brand TEXT, category TEXT, model TEXT,
                 variant TEXT, hsn TEXT, gstRate REAL DEFAULT 18, mrp REAL DEFAULT 0, identType TEXT DEFAULT 'SERIAL',
                 modelId INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
                 PRIMARY KEY(distributor, brand))""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
+            safeExec(db, """CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
                 date TEXT DEFAULT '', amount REAL DEFAULT 0, mode TEXT DEFAULT 'SINGLE', note TEXT DEFAULT '',
                 createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS schemes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS schemes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,
                 brand TEXT DEFAULT '', kind TEXT DEFAULT 'SLAB', scope TEXT DEFAULT '', fromMs INTEGER DEFAULT 0,
                 toMs INTEGER DEFAULT 0, perUnit REAL DEFAULT 0, targetQty REAL DEFAULT 0, targetAmt REAL DEFAULT 0,
                 companyShare REAL DEFAULT 0, claimByMs INTEGER DEFAULT 0, claimedAmt REAL DEFAULT 0,
                 status TEXT DEFAULT 'OPEN', note TEXT DEFAULT '')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS scheme_slabs(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_slabs(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, fromQty REAL DEFAULT 0, toQty REAL DEFAULT 0, perUnit REAL DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS scheme_models(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_models(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, modelCode TEXT DEFAULT '', modelName TEXT DEFAULT '', perUnit REAL DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS price_drops(id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT DEFAULT '',
+            safeExec(db, """CREATE TABLE IF NOT EXISTS price_drops(id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT DEFAULT '',
                 model TEXT DEFAULT '', oldDp REAL DEFAULT 0, newDp REAL DEFAULT 0, effectiveMs INTEGER DEFAULT 0,
                 heldUnits REAL DEFAULT 0, claimAmt REAL DEFAULT 0, note TEXT DEFAULT '', createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS scheme_claims(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_claims(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, billMs INTEGER, inv TEXT DEFAULT '', day TEXT DEFAULT '', modelCode TEXT DEFAULT '',
                 imei TEXT DEFAULT '', qty REAL DEFAULT 0, amount REAL DEFAULT 0, status TEXT DEFAULT 'ELIGIBLE',
                 note TEXT DEFAULT '', createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS finance(ms INTEGER PRIMARY KEY, inv TEXT, date TEXT, buyer TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS finance(ms INTEGER PRIMARY KEY, inv TEXT, date TEXT, buyer TEXT,
                 phone TEXT, lender TEXT, tenure INTEGER DEFAULT 0, loanId TEXT, downCash REAL DEFAULT 0,
                 downCard REAL DEFAULT 0, downUpi REAL DEFAULT 0, financed REAL DEFAULT 0, dbd REAL DEFAULT 0,
                 dbdMode TEXT DEFAULT '', disbursed REAL DEFAULT 0, status TEXT DEFAULT 'PENDING', note TEXT DEFAULT '',
                 createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS customers(phone TEXT PRIMARY KEY, name TEXT, addr1 TEXT, addr2 TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS customers(phone TEXT PRIMARY KEY, name TEXT, addr1 TEXT, addr2 TEXT,
                 lmk TEXT, pin TEXT, gst TEXT, state TEXT, firstMs INTEGER DEFAULT 0, lastMs INTEGER DEFAULT 0, bills INTEGER DEFAULT 0)""")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_cust_name ON customers(name)")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS audits(ms INTEGER PRIMARY KEY, date TEXT, branch TEXT, countedBy TEXT,
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_cust_name ON customers(name)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_customers_last ON customers(lastMs)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS audits(ms INTEGER PRIMARY KEY, date TEXT, branch TEXT, countedBy TEXT,
                 note TEXT DEFAULT '', bookUnits INTEGER DEFAULT 0, countedUnits INTEGER DEFAULT 0,
                 varianceUnits INTEGER DEFAULT 0, bookValue REAL DEFAULT 0, varianceValue REAL DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS audit_lines(ms INTEGER, stockId INTEGER, model TEXT, brand TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS audit_lines(ms INTEGER, stockId INTEGER, model TEXT, brand TEXT,
                 bookQty INTEGER DEFAULT 0, countedQty INTEGER DEFAULT 0, cost REAL DEFAULT 0, missingSerials TEXT DEFAULT '')""")
         } catch(e: Exception) { }
     }
