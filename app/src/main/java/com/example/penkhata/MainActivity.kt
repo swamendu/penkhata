@@ -2811,7 +2811,6 @@ fun CrmScreen() {
     val repeatCount = rows.count { it.bills > 1 }
     val dormantCount = rows.count { it.lastMs > 0 && now - it.lastMs > 90L * 86400000L }
     val newCount = rows.count { it.firstMs >= monthStart }
-    val newCount = rows.count { it.firstMs >= monthStart }
     val toCollect = rows.sumOf { it.due }
 
     // what each segment means, in one place
