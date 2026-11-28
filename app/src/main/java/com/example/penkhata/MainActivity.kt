@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.24 · price protection"
+const val APP_VERSION = "9.25 · lazy lists"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1789,7 +1789,8 @@ fun SalesReportScreen() {
     val brands = remember(rows) { rows.groupBy { it.brand }.toList().sortedByDescending { it.second.sumOf { r -> r.amount } } }
     val days = remember(rows) { rows.groupBy { it.day }.toList().sortedByDescending { it.first } }
 
-    Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
+    LazyColumn(Modifier.padding(14.dp)) {
+        item {
         Text("SALES REPORT", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 18.sp) }
@@ -1818,16 +1819,19 @@ fun SalesReportScreen() {
             }
         }
 
-        if(rows.isEmpty()) Text("No sales in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray,
-            modifier = Modifier.padding(top = 12.dp))
+        }
+        if(rows.isEmpty()) item { Text("No sales in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray,
+            modifier = Modifier.padding(top = 12.dp)) }
 
         if(tab == "daily") days.forEach { (day, list) ->
-            Row(Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).padding(vertical = 5.dp, horizontal = 8.dp), Arrangement.SpaceBetween) {
-                Text(day, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-                Text(list.sumOf { it.qty }.toInt().toString() + " units  \u00b7  \u20b9" + inr(list.sumOf { it.amount }),
-                    fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            item {
+                Row(Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).padding(vertical = 5.dp, horizontal = 8.dp), Arrangement.SpaceBetween) {
+                    Text(day, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    Text(list.sumOf { it.qty }.toInt().toString() + " units  \u00b7  \u20b9" + inr(list.sumOf { it.amount }),
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                }
             }
-            list.groupBy { it.brand }.toList().sortedByDescending { it.second.sumOf { r -> r.amount } }.forEach { (b, l) ->
+            items(list.groupBy { it.brand }.toList().sortedByDescending { it.second.sumOf { r -> r.amount } }) { (b, l) ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 8.dp), Arrangement.SpaceBetween) {
                     Text(b, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1)
                     Text(l.sumOf { it.qty }.toInt().toString() + "  \u00b7  \u20b9" + inr(l.sumOf { it.amount }), fontSize = 10.sp)
@@ -1835,7 +1839,7 @@ fun SalesReportScreen() {
             }
         }
 
-        if(tab == "brands") brands.forEach { (b, l) ->
+        if(tab == "brands") items(brands) { (b, l) ->
             val v = l.sumOf { it.amount }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -1851,7 +1855,7 @@ fun SalesReportScreen() {
             Divider(color = Color(0x14000000))
         }
 
-        if(tab == "log") rows.sortedByDescending { it.ms }.forEach { r ->
+        if(tab == "log") items(rows.sortedByDescending { it.ms }) { r ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.brand + "  " + r.model + (if(r.variant.isBlank()) "" else "  " + r.variant), fontSize = 10.sp, maxLines = 1)
@@ -1862,6 +1866,7 @@ fun SalesReportScreen() {
             Divider(color = Color(0x0F000000))
         }
 
+        item {
         Spacer(Modifier.height(10.dp))
         Button(onClick = {
             val intent = createDocIntent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1907,6 +1912,7 @@ fun SalesReportScreen() {
             Text(if(busy) "WRITING..." else "EXPORT XLSX")
         }
         Spacer(Modifier.height(40.dp))
+        }
     }
 }
 
@@ -3541,7 +3547,8 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
     val accounts = partyAccounts(entries, invoices)
     val outstanding = accounts.sumOf { it.net }
     val shown = entries.filter { filter.isBlank() || it.party.trim().equals(filter, true) }.reversed()
-    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+    LazyColumn(Modifier.padding(16.dp)) {
+        item {
         Text("LEDGER", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         if(loadingEntries || loadingInvoices) LoadingRow("Reading ledger and bills...")
         Card(Modifier.padding(vertical = 10.dp)) { Column(Modifier.padding(16.dp)) {
@@ -3608,7 +3615,8 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 TextButton(onClick = { filter = "" }) { Text("SHOW ALL") }
             }
         }
-        shown.forEach {
+        }
+        items(shown, key = { it.id }) {
             Row(Modifier.padding(8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(it.party, fontWeight=FontWeight.Bold)
@@ -3627,7 +3635,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }
             Divider()
         }
-        Spacer(Modifier.height(50.dp))
+        item { Spacer(Modifier.height(50.dp)) }
     }
 }
 
@@ -3646,7 +3654,10 @@ fun StockAuditScreen(onDone: () -> Unit) {
 
     fun countedFor(e: StockEntry): Int = counted[e.id]?.toIntOrNull() ?: e.qty
 
-    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+    // a count sheet of hundreds of units cannot be built in one frame: only the visible rows compose
+    val sortedStock = remember(stock) { stock.sortedBy { (it.model + it.variant).lowercase() } }
+    LazyColumn(Modifier.padding(16.dp)) {
+        item {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text("STOCK AUDIT", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { onDone() }) { Text("BACK") }
@@ -3656,9 +3667,10 @@ fun StockAuditScreen(onDone: () -> Unit) {
         OutlinedTextField(note, {note=it}, label={Text("Note (e.g. month end count)")}, modifier=Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
 
-        if(stock.isEmpty()) Text("No stock to count.", fontSize = 11.sp)
+        }
+        if(stock.isEmpty()) item { Text("No stock to count.", fontSize = 11.sp) }
         // a count sheet, not a gallery: one tight row per unit
-        Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(6.dp)) {
+        item { Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(6.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("MODEL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.1f))
                 Text("SERIAL / IMEI", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.2f))
@@ -3667,7 +3679,8 @@ fun StockAuditScreen(onDone: () -> Unit) {
                 Text("", modifier = Modifier.width(30.dp))
             }
             Divider()
-            stock.sortedBy { (it.model + it.variant).lowercase() }.forEach { e ->
+        }} }
+        items(sortedStock, key = { it.id }) { e ->
                 val diff = countedFor(e) - e.qty
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1.1f)) {
@@ -3689,14 +3702,13 @@ fun StockAuditScreen(onDone: () -> Unit) {
                         color = if(diff == 0) Color(0xFF2E7D32) else Color.Red, modifier = Modifier.width(30.dp))
                 }
                 Divider(color = Color(0x22000000))
-            }
-        }}
+        }
 
-        Spacer(Modifier.height(10.dp))
+        item { Spacer(Modifier.height(10.dp)) }
         val bookUnits = stock.sumOf { it.qty }
         val countedUnits = stock.sumOf { countedFor(it) }
         val varianceValue = stock.sumOf { (countedFor(it) - it.qty) * it.cost }
-        Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
+        item { Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Book units", fontSize = 11.sp); Text("$bookUnits", fontSize = 11.sp) }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Counted units", fontSize = 11.sp); Text("$countedUnits", fontSize = 11.sp) }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -3725,9 +3737,9 @@ fun StockAuditScreen(onDone: () -> Unit) {
                     }
                 }
             }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text(if(saving) "SAVING..." else "SAVE AUDIT") }
-        }}
+        }} }
 
-        if(audits.isNotEmpty()) Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
+        if(audits.isNotEmpty()) item { Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
             Text("Previous audits", fontWeight = FontWeight.Bold)
             audits.take(10).forEach { a ->
                 Column(Modifier.padding(vertical = 3.dp)) {
@@ -3738,7 +3750,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
                 }
                 Divider()
             }
-        }}
+        }} }
     }
 }
 
@@ -7376,6 +7388,15 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 lineId INTEGER, sku TEXT, serial1 TEXT, serial2 TEXT, cost REAL DEFAULT 0, dateIn TEXT,
                 status TEXT DEFAULT 'PENDING', billMs INTEGER DEFAULT 0)""")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_units_serial ON units(serial1)")
+            // a month of bills, one invoice, a model on the shelf: each of these is a range read
+            // only if the column is indexed, otherwise the whole table is scanned every time
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_bills_ms ON bills(ms)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_bills_inv ON bills(inv)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stock_model ON stock(model)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_claims_bill ON scheme_claims(billMs)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_customers_last ON customers(lastMs)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_units_grn ON units(grnId)")
             db.execSQL("""CREATE TABLE IF NOT EXISTS skus(sku TEXT PRIMARY KEY, brand TEXT, category TEXT, model TEXT,
                 variant TEXT, hsn TEXT, gstRate REAL DEFAULT 18, mrp REAL DEFAULT 0, identType TEXT DEFAULT 'SERIAL',
