@@ -7085,7 +7085,8 @@ val INDIAN_LENDERS = listOf(
 // ---------------------------------------------------------------- bills browser
 // A lean row: no JSON parsing, so ten thousand of them cost almost nothing to scan.
 data class BillLite(val ms: Long, val inv: String, val date: String, val buyer: String,
-                    val total: Double, val balance: Double, val cancelled: Boolean, val quote: Boolean)
+                    val total: Double, val balance: Double, val cancelled: Boolean, val quote: Boolean,
+                    val phone: String = "")
 
 fun billsLite(ctx: Context, fromMs: Long, toMs: Long, includeCancelled: Boolean = false, includeQuotes: Boolean = false): List<BillLite> {
     val out = mutableListOf<BillLite>()
@@ -7095,10 +7096,11 @@ fun billsLite(ctx: Context, fromMs: Long, toMs: Long, includeCancelled: Boolean 
         if(!includeCancelled) where.append(" AND IFNULL(cancelled,0) = 0")
         db(ctx).readableDatabase.rawQuery(
             "SELECT ms, IFNULL(inv,''), IFNULL(date,''), IFNULL(buyer,''), IFNULL(total,0), IFNULL(balance,0), " +
-            "IFNULL(cancelled,0), IFNULL(quote,0) FROM bills $where ORDER BY ms DESC",
+            "IFNULL(cancelled,0), IFNULL(quote,0), IFNULL(bphone,'') FROM bills $where ORDER BY ms DESC",
             arrayOf(fromMs.toString(), toMs.toString())).use { c ->
             while(c.moveToNext()) out.add(BillLite(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
-                c.getString(3) ?: "", c.getDouble(4), c.getDouble(5), c.getInt(6) != 0, c.getInt(7) != 0))
+                c.getString(3) ?: "", c.getDouble(4), c.getDouble(5), c.getInt(6) != 0, c.getInt(7) != 0,
+                c.getString(8) ?: ""))
         }
     } catch(e: Exception) { }
     return out
