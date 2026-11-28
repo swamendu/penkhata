@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.26 · summary table"
+const val APP_VERSION = "9.27 · audit by model"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3657,110 +3657,160 @@ fun StockAuditScreen(onDone: () -> Unit) {
     var reload by remember { mutableStateOf(0) }
     var note by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
-    // counted figures keyed by stock row id, defaulting to the book quantity
-    var counted by remember { mutableStateOf(mapOf<Long, String>()) }
+    var scanOpen by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    // the count is kept per model, not per unit: a shop counts boxes, not rows
+    var countedByGroup by remember { mutableStateOf(mapOf<String, String>()) }
+    var scanned by remember { mutableStateOf(setOf<String>()) }
     val stock by produceState(initialValue = emptyList<StockEntry>(), reload) { value = withContext(Dispatchers.IO) { loadStock(ctx) } }
     val audits by produceState(initialValue = emptyList<StockAudit>(), reload) { value = withContext(Dispatchers.IO) { loadAudits(ctx) } }
 
-    fun countedFor(e: StockEntry): Int = counted[e.id]?.toIntOrNull() ?: e.qty
+    fun groupKey(e: StockEntry): String = (e.model + " " + e.variant).trim().uppercase()
+    val groups = remember(stock) {
+        stock.groupBy { groupKey(it) }.toList().sortedBy { it.first }
+    }
+    fun bookOf(list: List<StockEntry>): Int = list.sumOf { it.qty }
+    fun countedOf(key: String, list: List<StockEntry>): Int = countedByGroup[key]?.toIntOrNull() ?: bookOf(list)
+    val shownGroups = remember(groups, query) {
+        val q = query.trim()
+        if(q.isBlank()) groups else groups.filter { (k, l) ->
+            k.contains(q, true) || l.any { it.imeiList().any { s -> s.contains(q, true) } }
+        }
+    }
 
-    // a count sheet of hundreds of units cannot be built in one frame: only the visible rows compose
-    val sortedStock = remember(stock) { stock.sortedBy { (it.model + it.variant).lowercase() } }
+    if(scanOpen) BarcodeScannerDialog(onValue = { code ->
+        scanOpen = false
+        val hit = stock.firstOrNull { e -> e.imeiList().any { it.equals(code.trim(), true) } }
+        if(hit == null) Toast.makeText(ctx, "That IMEI is not in stock", Toast.LENGTH_SHORT).show()
+        else {
+            val key = groupKey(hit)
+            scanned = scanned + code.trim()
+            val list = groups.firstOrNull { it.first == key }?.second ?: listOf(hit)
+            val now = (countedByGroup[key]?.toIntOrNull() ?: bookOf(list)) 
+            countedByGroup = countedByGroup + (key to (now).toString())
+            Toast.makeText(ctx, hit.model + " counted", Toast.LENGTH_SHORT).show()
+        }
+    }, onClose = { scanOpen = false })
+
     LazyColumn(Modifier.padding(16.dp)) {
         item {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("STOCK AUDIT", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = { onDone() }) { Text("BACK") }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("STOCK AUDIT", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { onDone() }) { Text("BACK") }
+            }
+            Text("Count by model. Anything different is recorded against " + activePerson(prefs) + ".",
+                fontSize = 10.sp, color = Color.Gray)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(note, {note=it}, label={Text("Note (e.g. month end count)")}, modifier=Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth()) {
+                OutlinedTextField(query, { query = it }, label = { Text("Model or IMEI") },
+                    modifier = Modifier.weight(1f), singleLine = true)
+                Spacer(Modifier.width(6.dp))
+                Button(onClick = { scanOpen = true }, modifier = Modifier.padding(top = 4.dp)) { Text("SCAN", fontSize = 10.sp) }
+            }
+            if(stock.isEmpty()) Text("No stock to count.", fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
         }
-        Text("Count what is actually on the shelf. Anything different is recorded against " + activePerson(prefs) + ".", fontSize = 10.sp, color = Color.Gray)
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(note, {note=it}, label={Text("Note (e.g. month end count)")}, modifier=Modifier.fillMaxWidth())
-        Spacer(Modifier.height(6.dp))
 
-        }
-        if(stock.isEmpty()) item { Text("No stock to count.", fontSize = 11.sp) }
-        // a count sheet, not a gallery: one tight row per unit
-        item { Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("MODEL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.1f))
-                Text("SERIAL / IMEI", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.2f))
-                Text("BOOK", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(34.dp))
-                Text("COUNT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(58.dp))
-                Text("", modifier = Modifier.width(30.dp))
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("MODEL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f))
+                Text("BOOK", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(38.dp))
+                Text("COUNT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(62.dp))
+                Text("", modifier = Modifier.width(34.dp))
             }
             Divider()
-        }} }
-        items(sortedStock, key = { it.id }) { e ->
-                val diff = countedFor(e) - e.qty
-                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1.1f)) {
-                        Text(e.model, fontSize = 9.sp, maxLines = 1)
-                        Text((if(e.variant.isBlank()) "" else e.variant + "  ") + "\u20b9" + inr(e.cost), fontSize = 7.sp, color = Color.Gray, maxLines = 1)
-                    }
-                    Text(if(e.imeiList().isEmpty()) "-" else e.imeiList().joinToString(" "), fontSize = 8.sp,
-                        modifier = Modifier.weight(1.2f), maxLines = 1)
-                    Text(e.qty.toString(), fontSize = 10.sp, modifier = Modifier.width(34.dp))
-                    OutlinedTextField(
-                        counted[e.id] ?: e.qty.toString(),
-                        { v -> counted = counted + (e.id to v) },
-                        modifier = Modifier.width(58.dp).height(46.dp),
-                        singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next))
-                    Text(if(diff == 0) "\u2713" else (if(diff > 0) "+" else "") + diff,
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        color = if(diff == 0) Color(0xFF2E7D32) else Color.Red, modifier = Modifier.width(30.dp))
-                }
-                Divider(color = Color(0x22000000))
         }
 
-        item { Spacer(Modifier.height(10.dp)) }
-        val bookUnits = stock.sumOf { it.qty }
-        val countedUnits = stock.sumOf { countedFor(it) }
-        val varianceValue = stock.sumOf { (countedFor(it) - it.qty) * it.cost }
-        item { Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Book units", fontSize = 11.sp); Text("$bookUnits", fontSize = 11.sp) }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Counted units", fontSize = 11.sp); Text("$countedUnits", fontSize = 11.sp) }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                Text("Variance", fontWeight = FontWeight.Bold)
-                Text("${countedUnits - bookUnits} units  \u00b7  \u20b9${fmt(varianceValue)}",
-                    fontWeight = FontWeight.Bold, color = if(countedUnits == bookUnits) Color(0xFF2E7D32) else Color.Red)
-            }
-            Button(onClick = {
-                saving = true
-                scope.launch {
-                    val a = StockAudit(System.currentTimeMillis(), SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date()),
-                        activePerson(prefs), note.trim(), bookUnits, countedUnits, countedUnits - bookUnits,
-                        stock.sumOf { it.cost * it.qty }, varianceValue,
-                        stock.map { e ->
-                            val c = countedFor(e)
-                            val missing = if(e.imeiList().size > c) e.imeiList().drop(c).joinToString(", ") else ""
-                            AuditLine(e.id, e.model, e.brand, e.qty, c, e.cost, missing)
-                        })
-                    val ok = withContext(Dispatchers.IO) { saveAudit(ctx, a) }
-                    saving = false
-                    if(ok) {
-                        Toast.makeText(ctx, "Audit saved. Stock corrected to the counted figures.", Toast.LENGTH_LONG).show()
-                        counted = mapOf(); note = ""; reload++
-                    } else {
-                        Toast.makeText(ctx, "Could not save the audit", Toast.LENGTH_LONG).show()
-                    }
+        items(shownGroups, key = { it.first }) { (key, list) ->
+            val book = bookOf(list)
+            val counted = countedOf(key, list)
+            val diff = counted - book
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(list.first().model, fontSize = 10.sp, maxLines = 1)
+                    Text((if(list.first().variant.isBlank()) "" else list.first().variant + "  ") +
+                         "\u20b9" + inr(list.first().cost) +
+                         (if(scanned.isNotEmpty() && list.any { e -> e.imeiList().any { scanned.contains(it) } })
+                             "  \u00b7 scanned" else ""),
+                        fontSize = 7.sp, color = Color.Gray, maxLines = 1)
                 }
-            }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text(if(saving) "SAVING..." else "SAVE AUDIT") }
-        }} }
+                Text(book.toString(), fontSize = 10.sp, modifier = Modifier.width(38.dp))
+                OutlinedTextField(
+                    countedByGroup[key] ?: book.toString(),
+                    { v -> countedByGroup = countedByGroup + (key to v) },
+                    modifier = Modifier.width(62.dp).height(46.dp), singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                Text(if(diff == 0) "\u2713" else (if(diff > 0) "+" else "") + diff,
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = if(diff == 0) Color(0xFF2E7D32) else Color.Red, modifier = Modifier.width(34.dp))
+            }
+            Divider(color = Color(0x14000000))
+        }
 
-        if(audits.isNotEmpty()) item { Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
-            Text("Previous audits", fontWeight = FontWeight.Bold)
-            audits.take(10).forEach { a ->
-                Column(Modifier.padding(vertical = 3.dp)) {
-                    Text(a.date + "  \u00b7  " + a.countedBy, fontSize = 11.sp)
-                    Text("book " + a.bookUnits + " \u00b7 counted " + a.countedUnits + " \u00b7 variance " + a.varianceUnits +
-                         "  (\u20b9" + fmt(a.varianceValue) + ")" + (if(a.note.isBlank()) "" else "  \u00b7  " + a.note),
-                        fontSize = 9.sp, color = if(a.varianceUnits == 0) Color.Gray else Color.Red)
+        item {
+            Spacer(Modifier.height(10.dp))
+            val bookUnits = stock.sumOf { it.qty }
+            var countedUnits = 0
+            for((key, list) in groups) countedUnits += countedOf(key, list)
+            val varianceValue = groups.sumOf { (key, list) -> (countedOf(key, list) - bookOf(list)) * list.first().cost }
+            Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Book units", fontSize = 11.sp); Text(bookUnits.toString(), fontSize = 11.sp) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Counted units", fontSize = 11.sp); Text(countedUnits.toString(), fontSize = 11.sp) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("Variance", fontWeight = FontWeight.Bold)
+                    Text((countedUnits - bookUnits).toString() + " units  \u00b7  \u20b9" + fmt(varianceValue),
+                        fontWeight = FontWeight.Bold, color = if(countedUnits == bookUnits) Color(0xFF2E7D32) else Color.Red)
                 }
-                Divider()
-            }
-        }} }
+                if(scanned.isNotEmpty()) Text(scanned.size.toString() + " unit(s) scanned", fontSize = 9.sp, color = Color(0xFF1565C0))
+                Button(onClick = {
+                    saving = true
+                    scope.launch {
+                        // the group count is allocated across its units: the first N are present
+                        val lines = mutableListOf<AuditLine>()
+                        for((key, list) in groups) {
+                            var left = countedOf(key, list)
+                            for(e in list) {
+                                val present = Math.min(left, e.qty).coerceAtLeast(0)
+                                left -= present
+                                val missing = if(e.imeiList().size > present) e.imeiList().drop(present).joinToString(", ") else ""
+                                lines.add(AuditLine(e.id, e.model, e.brand, e.qty, present, e.cost, missing))
+                            }
+                        }
+                        val a = StockAudit(System.currentTimeMillis(),
+                            SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date()),
+                            activePerson(prefs), note.trim(), bookUnits, countedUnits, countedUnits - bookUnits,
+                            stock.sumOf { it.cost * it.qty }, varianceValue, lines)
+                        val ok = withContext(Dispatchers.IO) { saveAudit(ctx, a) }
+                        saving = false
+                        if(ok) {
+                            Toast.makeText(ctx, "Audit saved. Stock corrected to the counted figures.", Toast.LENGTH_LONG).show()
+                            countedByGroup = mapOf(); scanned = setOf(); note = ""; reload++
+                        } else {
+                            Toast.makeText(ctx, "Could not save the audit", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text(if(saving) "SAVING..." else "SAVE AUDIT") }
+            }}
+        }
+
+        if(audits.isNotEmpty()) item {
+            Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
+                Text("Previous audits", fontWeight = FontWeight.Bold)
+                audits.take(10).forEach { a ->
+                    Column(Modifier.padding(vertical = 3.dp)) {
+                        Text(a.date + "  \u00b7  " + a.countedBy, fontSize = 11.sp)
+                        Text("book " + a.bookUnits + " \u00b7 counted " + a.countedUnits + " \u00b7 variance " + a.varianceUnits +
+                             "  (\u20b9" + fmt(a.varianceValue) + ")" + (if(a.note.isBlank()) "" else "  \u00b7  " + a.note),
+                            fontSize = 9.sp, color = if(a.varianceUnits == 0) Color.Gray else Color.Red)
+                    }
+                    Divider()
+                }
+            }}
+        }
+        item { Spacer(Modifier.height(40.dp)) }
     }
 }
 
