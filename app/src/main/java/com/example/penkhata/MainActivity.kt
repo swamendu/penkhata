@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.32 · ledger statements"
+const val APP_VERSION = "9.33 · stock by brand"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -5440,6 +5440,8 @@ fun PurchaseScreen(onDone: () -> Unit) {
     var newDistLimit by rememberSaveable { mutableStateOf("") }
     var cls by rememberSaveable { mutableStateOf("Mobile") }
     var stockQuery by rememberSaveable { mutableStateOf("") }
+    var brandFilter by rememberSaveable { mutableStateOf("") }
+    var matrixMode by rememberSaveable { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(setOf<String>()) }
     var adjustFor by remember { mutableStateOf<StockEntry?>(null) }
     var adjustNote by remember { mutableStateOf("") }
@@ -5547,8 +5549,70 @@ fun PurchaseScreen(onDone: () -> Unit) {
         }}
         OutlinedTextField(stockQuery, { stockQuery = it }, label = { Text("Search model, SKU or IMEI") },
             modifier = Modifier.fillMaxWidth(), singleLine = true)
+        // a shop thinks in brands first: one brand at a time is six rows, not twenty-five
+        val brandTotals = remember(stock) {
+            stock.groupBy { if(it.brand.isBlank()) "OTHER" else it.brand.uppercase() }
+                .mapValues { (_, l) -> l.sumOf { it.qty } to l.sumOf { e -> e.cost * e.qty } }
+                .toList().sortedByDescending { it.second.second }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState())) {
+            OutlinedButton(onClick = { brandFilter = "" }, modifier = Modifier.padding(end = 6.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = if(brandFilter.isBlank()) Color(0xFF2E7D32) else Color.Transparent)) {
+                Text("ALL " + stock.sumOf { it.qty }, fontSize = 9.sp, color = if(brandFilter.isBlank()) Color.White else Color.Black)
+            }
+            brandTotals.forEach { (b, totals) ->
+                val on = brandFilter == b
+                OutlinedButton(onClick = { brandFilter = if(on) "" else b }, modifier = Modifier.padding(end = 6.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
+                    Text(b + " " + totals.first, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                }
+            }
+        }
+        if(brandFilter.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text("Variant matrix", fontSize = 9.sp, color = Color.Gray)
+            TextButton(onClick = { matrixMode = !matrixMode }) { Text(if(matrixMode) "SHOW LIST" else "SHOW MATRIX", fontSize = 9.sp) }
+        }
+        if(brandFilter.isNotBlank() && matrixMode) {
+            // rows are models, columns are variants, cells are units - the shape of a price list
+            val inBrand = stock.filter { (if(it.brand.isBlank()) "OTHER" else it.brand.uppercase()) == brandFilter }
+            val variants = inBrand.map { it.variant.ifBlank { "std" } }.distinct().sorted()
+            val models = inBrand.map { it.model.trim().uppercase() }.distinct().sorted()
+            Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("MODEL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(130.dp))
+                    variants.forEach { v -> Text(v, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(54.dp)) }
+                    Text("TOTAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(50.dp))
+                }
+                Divider()
+                models.forEach { m ->
+                    val rowItems = inBrand.filter { it.model.trim().uppercase() == m }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Text(m, fontSize = 9.sp, modifier = Modifier.width(130.dp), maxLines = 1)
+                        variants.forEach { v ->
+                            val n = rowItems.filter { it.variant.ifBlank { "std" } == v }.sumOf { it.qty }
+                            Text(if(n == 0) "–" else n.toString(), fontSize = 9.sp,
+                                color = if(n == 0) Color.Gray else if(n <= 1) Color.Red else Color(0xFF1A1A1A),
+                                modifier = Modifier.width(54.dp))
+                        }
+                        Text(rowItems.sumOf { it.qty }.toString(), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
+                    }
+                    Divider(color = Color(0x14000000))
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Text("TOTAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(130.dp))
+                    variants.forEach { v ->
+                        Text(inBrand.filter { it.variant.ifBlank { "std" } == v }.sumOf { it.qty }.toString(),
+                            fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(54.dp))
+                    }
+                    Text(inBrand.sumOf { it.qty }.toString(), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
+                }
+            }
+        }
         // one row per model: ten units of the same phone are one thing, not ten
         val groups = stock
+            .filter { e -> (brandFilter.isBlank() || (if(e.brand.isBlank()) "OTHER" else e.brand.uppercase()) == brandFilter) }
             .filter { e -> stockQuery.isBlank() ||
                 e.model.contains(stockQuery.trim(), true) ||
                 e.brand.contains(stockQuery.trim(), true) ||
