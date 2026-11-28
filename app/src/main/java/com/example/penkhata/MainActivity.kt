@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.28 · bills period"
+const val APP_VERSION = "9.29 · crm polish"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -2908,18 +2908,39 @@ fun CrmScreen() {
         OutlinedTextField(q, { q = it }, label = { Text("Search name, phone or GSTIN") },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
 
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
-            listOf(
-                "due" to "Due " + dueCount,
-                "top" to "Top",
-                "repeat" to "Repeat",
-                "new" to "New",
-                "dormant" to "Dormant",
-                "finance" to "Finance",
-                "gst" to "GSTIN",
-                "lost" to "Lost",
-                "all" to "All"
-            ).forEach { (id, label) ->
+        // three that cover most of the day, and a sheet for the rest with what each one means
+        var showSegments by remember { mutableStateOf(false) }
+        if(showSegments) AlertDialog(
+            onDismissRequest = { showSegments = false },
+            title = { Text("Show customers") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                listOf(
+                    Triple("due", "Due", dueCount.toString() + " - owes money, biggest first"),
+                    Triple("top", "Top", "spend this financial year"),
+                    Triple("repeat", "Repeat", repeatCount.toString() + " - more than one bill"),
+                    Triple("new", "New", newCount.toString() + " - first purchase this month"),
+                    Triple("dormant", "Dormant", dormantCount.toString() + " - nothing in 90 days"),
+                    Triple("finance", "Finance", "bought on EMI"),
+                    Triple("gst", "GSTIN", "the B2B list for returns"),
+                    Triple("lost", "Lost", "nothing in a year"),
+                    Triple("all", "All", rows.size.toString() + " - everyone, A to Z")
+                ).forEach { (id, label, desc) ->
+                    val on = seg == id
+                    Row(Modifier.fillMaxWidth().clickable { seg = id; showSegments = false }
+                        .background(if(on) Color(0xFFE8EDE8) else Color.Transparent).padding(vertical = 8.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(if(on) "\u25cf" else "\u25cb", fontSize = 12.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(desc, fontSize = 8.sp, color = Color.Gray)
+                        }
+                    }
+                }
+            } },
+            confirmButton = { TextButton(onClick = { showSegments = false }) { Text("CLOSE") } })
+
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf("due" to ("Due " + dueCount), "top" to "Top", "all" to "All").forEach { (id, label) ->
                 val on = seg == id
                 OutlinedButton(onClick = { seg = id }, modifier = Modifier.padding(end = 6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
@@ -2927,6 +2948,14 @@ fun CrmScreen() {
                     Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
                 }
             }
+            Spacer(Modifier.weight(1f))
+            // the current one is named, so a sheet selection never leaves you guessing
+            val segLabel = when(seg) {
+                "due" -> "Due"; "top" -> "Top"; "repeat" -> "Repeat"; "new" -> "New"
+                "dormant" -> "Dormant"; "finance" -> "Finance"; "gst" -> "GSTIN"; "lost" -> "Lost"; else -> "All"
+            }
+            if(seg != "due" && seg != "top" && seg != "all") Text(segLabel, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+            TextButton(onClick = { showSegments = true }) { Text("MORE \u25be", fontSize = 9.sp) }
         }
 
         if(rows.isEmpty()) {
@@ -3062,6 +3091,21 @@ fun CustomerPage(phone: String, prefs: android.content.SharedPreferences, onBack
             }
         }
         Spacer(Modifier.height(10.dp))
+        if(bills.size > 1) {
+            val oldest = bills.minByOrNull { it.ms }!!; val newest = bills.maxByOrNull { it.ms }!!
+            val spanDays = ((newest.ms - oldest.ms) / 86400000L).toInt()
+            val every = if(spanDays > 0) spanDays / (bills.size - 1) else 0
+            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) {
+                Text("THE PATTERN", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                Text(bills.size.toString() + " bills over " + (if(spanDays > 0) spanDays.toString() + " days" else "one day") +
+                     (if(every > 0) "  \u00b7  roughly every " + every + " days" else ""),
+                    fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("First " + oldest.date + "  \u00b7  last " + newest.date, fontSize = 9.sp, color = Color.Gray)
+                if(newest.ms < System.currentTimeMillis() - 90L * 86400000L)
+                    Text("Nothing in 90 days - worth a call.", fontSize = 9.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold)
+            }}
+            Spacer(Modifier.height(8.dp))
+        }
         Text("BILL HISTORY", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
         Divider(Modifier.padding(vertical = 4.dp))
         if(bills.isEmpty()) Text("No bills yet.", fontSize = 10.sp, color = Color.Gray)
@@ -3071,6 +3115,11 @@ fun CustomerPage(phone: String, prefs: android.content.SharedPreferences, onBack
                     Text(b.date, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text("\u20b9" + inr(b.total), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
+                val isFirst = bills.size > 1 && b.ms == bills.minByOrNull { it.ms }!!.ms
+                val isLast = bills.size > 1 && b.ms == bills.maxByOrNull { it.ms }!!.ms
+                if(isFirst || isLast) Text((if(isFirst) "First purchase" else "") +
+                    (if(isFirst && isLast) "  \u00b7  " else "") + (if(isLast) "Most recent" else ""),
+                    fontSize = 7.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1565C0))
                 Text(b.inv + (if(b.items.isBlank()) "" else "  \u00b7  " + b.items), fontSize = 9.sp, color = Color(0xFF1565C0), maxLines = 2)
                 val modes = mutableListOf<String>()
                 if(b.cash > 0.5) modes.add("Cash " + inr(b.cash))
