@@ -6619,17 +6619,19 @@ data class SupplierDue(val distributor: String, val billed: Double, val paid: Do
 fun loadSupplierDues(ctx: Context): List<SupplierDue> {
     val out = mutableListOf<SupplierDue>()
     try {
-        val billed = HashMap<String, DoubleArray>()   // total, paid, oldestMs, count
+        val billed = HashMap<String, Double>()
+        val oldest = HashMap<String, Long>()
+        val count = HashMap<String, Int>()
         db(ctx).readableDatabase.rawQuery("SELECT IFNULL(distributor,''), IFNULL(total,0), IFNULL(createdAt,0) FROM grn " +
             "WHERE IFNULL(total,0) > 0", null).use { c ->
             while(c.moveToNext()) {
                 val d = (c.getString(0) ?: "").trim()
                 if(d.isBlank()) continue
-                val row = billed.getOrPut(d) { DoubleArray(4) }
-                row[0] += c.getDouble(1)
+                billed[d] = (billed[d] ?: 0.0) + c.getDouble(1)
                 val at = c.getLong(2)
-                if(row[2] == 0.0 || (at > 0 && at < row[2])) row[2] = at.toDouble()
-                row[3] += 1
+                val prev = oldest[d] ?: 0L
+                if(at > 0 && (prev == 0L || at < prev)) oldest[d] = at
+                count[d] = (count[d] ?: 0) + 1
             }
         }
         val paidBy = HashMap<String, Double>()
@@ -6646,10 +6648,10 @@ fun loadSupplierDues(ctx: Context): List<SupplierDue> {
         db(ctx).readableDatabase.rawQuery("SELECT name, IFNULL(creditLimit,0), IFNULL(creditDays,0) FROM distributors", null).use { c ->
             while(c.moveToNext()) limits[(c.getString(0) ?: "").trim()] = c.getDouble(1) to c.getInt(2)
         }
-        for((d, row) in billed) {
+        for((d, total) in billed) {
             val lim = limits[d] ?: (0.0 to 0)
             val paid = (paidBy[d] ?: 0.0) + (unapplied[d] ?: 0.0)
-            out.add(SupplierDue(d, row[0], paid, unapplied[d] ?: 0.0, lim.first, lim.second, row[2].toLong(), row[3].toInt()))
+            out.add(SupplierDue(d, total, paid, unapplied[d] ?: 0.0, lim.first, lim.second, oldest[d] ?: 0L, count[d] ?: 0))
         }
     } catch(e: Exception) { }
     return out.sortedByDescending { it.outstanding }
