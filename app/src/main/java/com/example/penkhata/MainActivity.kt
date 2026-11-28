@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.31 · supplier payments"
+const val APP_VERSION = "9.31.1 · restore fix"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1143,6 +1143,12 @@ fun bumpInvoiceNo(ctx: Context, prefs: android.content.SharedPreferences) {
         val b = branches.firstOrNull { it.code == activeBranchCode(prefs) } ?: branches.firstOrNull() ?: return
         saveBranch(ctx, b.copy(nextSerial = b.nextSerial + 1))
     } catch(e: Exception) { }
+}
+
+// A schema statement that fails must not take the rest of the schema with it. The customers table
+// was missing on a phone because one index ran before its table and the catch swallowed the block.
+fun safeExec(db: android.database.sqlite.SQLiteDatabase, sql: String) {
+    try { db.execSQL(sql) } catch(e: Exception) { }
 }
 
 class MainActivity : FragmentActivity() {
@@ -7842,81 +7848,81 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
         healColumns(db, "skus", listOf("modelId" to "INTEGER DEFAULT 0"))
         healColumns(db, "grn", listOf("reversal" to "TEXT DEFAULT ''", "reversedAt" to "INTEGER DEFAULT 0"))
         try {
-            db.execSQL("""CREATE TABLE IF NOT EXISTS stock_adjust(id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS stock_adjust(id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER,
                 model TEXT, brand TEXT, delta INTEGER, reason TEXT, by TEXT, branch TEXT)""")
         } catch(e: Exception) { }
-        try { db.execSQL("CREATE TABLE IF NOT EXISTS models(id INTEGER PRIMARY KEY AUTOINCREMENT, brand TEXT, category TEXT, name TEXT, UNIQUE(brand, name))") } catch(e: Exception) { }
+        try { safeExec(db, "CREATE TABLE IF NOT EXISTS models(id INTEGER PRIMARY KEY AUTOINCREMENT, brand TEXT, category TEXT, name TEXT, UNIQUE(brand, name))") } catch(e: Exception) { }
         try {
-            db.execSQL("""CREATE TABLE IF NOT EXISTS purchases(ms INTEGER PRIMARY KEY, distributor TEXT, invoiceNo TEXT, date TEXT, branch TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS purchases(ms INTEGER PRIMARY KEY, distributor TEXT, invoiceNo TEXT, date TEXT, branch TEXT,
                 taxable REAL DEFAULT 0, gst REAL DEFAULT 0, total REAL DEFAULT 0, creditDays INTEGER DEFAULT 0, note TEXT DEFAULT '')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS purchase_lines(ms INTEGER, model TEXT, brand TEXT, category TEXT, hsn TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS purchase_lines(ms INTEGER, model TEXT, brand TEXT, category TEXT, hsn TEXT,
                 qty INTEGER DEFAULT 0, cost REAL DEFAULT 0, gstRate REAL DEFAULT 18, serials TEXT DEFAULT '')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS grn(id INTEGER PRIMARY KEY AUTOINCREMENT, no TEXT, distributor TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS grn(id INTEGER PRIMARY KEY AUTOINCREMENT, no TEXT, distributor TEXT,
                 brand TEXT, date TEXT, docType TEXT, paperTotal REAL DEFAULT 0, taxable REAL DEFAULT 0, gst REAL DEFAULT 0,
                 total REAL DEFAULT 0, creditDays INTEGER DEFAULT 30, status TEXT DEFAULT 'PENDING', branch TEXT,
                 createdAt INTEGER DEFAULT 0)""")
-            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_grn_no ON grn(distributor, brand, no)")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS grn_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
+            safeExec(db, "CREATE UNIQUE INDEX IF NOT EXISTS idx_grn_no ON grn(distributor, brand, no)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS grn_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
                 sku TEXT, model TEXT, variant TEXT, category TEXT, hsn TEXT, gstRate REAL DEFAULT 18,
                 units INTEGER DEFAULT 0, price REAL DEFAULT 0, taxable REAL DEFAULT 0, identType TEXT DEFAULT 'NONE')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS units(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
                 lineId INTEGER, sku TEXT, serial1 TEXT, serial2 TEXT, cost REAL DEFAULT 0, dateIn TEXT,
                 status TEXT DEFAULT 'PENDING', billMs INTEGER DEFAULT 0)""")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_units_serial ON units(serial1)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_units_serial ON units(serial1)")
             // a month of bills, one invoice, a model on the shelf: each of these is a range read
             // only if the column is indexed, otherwise the whole table is scanned every time
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_bills_ms ON bills(ms)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_bills_inv ON bills(inv)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stock_model ON stock(model)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_claims_bill ON scheme_claims(billMs)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_ms ON bills(ms)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_inv ON bills(inv)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_model ON stock(model)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_claims_bill ON scheme_claims(billMs)")
             // one row per day per brand, written when the bills change, read by every report.
             // A year of heavy trading is a few thousand rows, whatever the bill count.
-            db.execSQL("""CREATE TABLE IF NOT EXISTS grn_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS grn_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 grnId INTEGER DEFAULT 0, distributor TEXT DEFAULT '', ms INTEGER DEFAULT 0, amount REAL DEFAULT 0,
                 mode TEXT DEFAULT 'NEFT', ref TEXT DEFAULT '', note TEXT DEFAULT '', kind TEXT DEFAULT 'CHALLAN')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS sales_day(day TEXT, brand TEXT, units REAL DEFAULT 0,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS sales_day(day TEXT, brand TEXT, units REAL DEFAULT 0,
                 value REAL DEFAULT 0, cogs REAL DEFAULT 0, bills INTEGER DEFAULT 0, PRIMARY KEY(day, brand))""")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sales_day ON sales_day(day)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_customers_last ON customers(lastMs)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_units_grn ON units(grnId)")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS skus(sku TEXT PRIMARY KEY, brand TEXT, category TEXT, model TEXT,
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_sales_day ON sales_day(day)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_units_grn ON units(grnId)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS skus(sku TEXT PRIMARY KEY, brand TEXT, category TEXT, model TEXT,
                 variant TEXT, hsn TEXT, gstRate REAL DEFAULT 18, mrp REAL DEFAULT 0, identType TEXT DEFAULT 'SERIAL',
                 modelId INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
                 PRIMARY KEY(distributor, brand))""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
+            safeExec(db, """CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
                 date TEXT DEFAULT '', amount REAL DEFAULT 0, mode TEXT DEFAULT 'SINGLE', note TEXT DEFAULT '',
                 createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS schemes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS schemes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,
                 brand TEXT DEFAULT '', kind TEXT DEFAULT 'SLAB', scope TEXT DEFAULT '', fromMs INTEGER DEFAULT 0,
                 toMs INTEGER DEFAULT 0, perUnit REAL DEFAULT 0, targetQty REAL DEFAULT 0, targetAmt REAL DEFAULT 0,
                 companyShare REAL DEFAULT 0, claimByMs INTEGER DEFAULT 0, claimedAmt REAL DEFAULT 0,
                 status TEXT DEFAULT 'OPEN', note TEXT DEFAULT '')""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS scheme_slabs(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_slabs(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, fromQty REAL DEFAULT 0, toQty REAL DEFAULT 0, perUnit REAL DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS scheme_models(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_models(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, modelCode TEXT DEFAULT '', modelName TEXT DEFAULT '', perUnit REAL DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS price_drops(id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT DEFAULT '',
+            safeExec(db, """CREATE TABLE IF NOT EXISTS price_drops(id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT DEFAULT '',
                 model TEXT DEFAULT '', oldDp REAL DEFAULT 0, newDp REAL DEFAULT 0, effectiveMs INTEGER DEFAULT 0,
                 heldUnits REAL DEFAULT 0, claimAmt REAL DEFAULT 0, note TEXT DEFAULT '', createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS scheme_claims(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_claims(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, billMs INTEGER, inv TEXT DEFAULT '', day TEXT DEFAULT '', modelCode TEXT DEFAULT '',
                 imei TEXT DEFAULT '', qty REAL DEFAULT 0, amount REAL DEFAULT 0, status TEXT DEFAULT 'ELIGIBLE',
                 note TEXT DEFAULT '', createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS finance(ms INTEGER PRIMARY KEY, inv TEXT, date TEXT, buyer TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS finance(ms INTEGER PRIMARY KEY, inv TEXT, date TEXT, buyer TEXT,
                 phone TEXT, lender TEXT, tenure INTEGER DEFAULT 0, loanId TEXT, downCash REAL DEFAULT 0,
                 downCard REAL DEFAULT 0, downUpi REAL DEFAULT 0, financed REAL DEFAULT 0, dbd REAL DEFAULT 0,
                 dbdMode TEXT DEFAULT '', disbursed REAL DEFAULT 0, status TEXT DEFAULT 'PENDING', note TEXT DEFAULT '',
                 createdMs INTEGER DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS customers(phone TEXT PRIMARY KEY, name TEXT, addr1 TEXT, addr2 TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS customers(phone TEXT PRIMARY KEY, name TEXT, addr1 TEXT, addr2 TEXT,
                 lmk TEXT, pin TEXT, gst TEXT, state TEXT, firstMs INTEGER DEFAULT 0, lastMs INTEGER DEFAULT 0, bills INTEGER DEFAULT 0)""")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_cust_name ON customers(name)")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS audits(ms INTEGER PRIMARY KEY, date TEXT, branch TEXT, countedBy TEXT,
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_cust_name ON customers(name)")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_customers_last ON customers(lastMs)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS audits(ms INTEGER PRIMARY KEY, date TEXT, branch TEXT, countedBy TEXT,
                 note TEXT DEFAULT '', bookUnits INTEGER DEFAULT 0, countedUnits INTEGER DEFAULT 0,
                 varianceUnits INTEGER DEFAULT 0, bookValue REAL DEFAULT 0, varianceValue REAL DEFAULT 0)""")
-            db.execSQL("""CREATE TABLE IF NOT EXISTS audit_lines(ms INTEGER, stockId INTEGER, model TEXT, brand TEXT,
+            safeExec(db, """CREATE TABLE IF NOT EXISTS audit_lines(ms INTEGER, stockId INTEGER, model TEXT, brand TEXT,
                 bookQty INTEGER DEFAULT 0, countedQty INTEGER DEFAULT 0, cost REAL DEFAULT 0, missingSerials TEXT DEFAULT '')""")
         } catch(e: Exception) { }
     }
