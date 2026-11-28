@@ -93,7 +93,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.27 · audit by model"
+const val APP_VERSION = "9.28 · bills period"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1158,6 +1158,7 @@ class MainActivity : FragmentActivity() {
         const val RC_CAMERA = 4207
         const val RC_IMPORT = 4208
         const val RC_XLSX_REPORT = 4209
+        const val RC_BILLS_XLSX = 4210
         val pickers = mutableMapOf<Int, (android.net.Uri?) -> Unit>()
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1481,6 +1482,10 @@ fun BillsScreen() {
     var reload by remember { mutableStateOf(0) }
     var q by rememberSaveable { mutableStateOf("") }
     var includeCancelled by rememberSaveable { mutableStateOf(false) }
+    var includeQuotes by rememberSaveable { mutableStateOf(false) }
+    var period by rememberSaveable { mutableStateOf("all") }
+    var fromTxt by rememberSaveable { mutableStateOf("") }
+    var toTxt by rememberSaveable { mutableStateOf("") }
     var openMonth by remember { mutableStateOf<BillBucket?>(null) }
     var openDay by remember { mutableStateOf<BillBucket?>(null) }
     var sheetFor by remember { mutableStateOf<Long?>(null) }
@@ -1496,23 +1501,55 @@ fun BillsScreen() {
         start to c.timeInMillis
     }
     // everything, so the folder list can show every month the shop has
-    val all by produceState(initialValue = emptyList<BillLite>(), reload, includeCancelled) {
-        value = withContext(Dispatchers.IO) { billsLite(ctx, 0L, System.currentTimeMillis() + 86400000L, includeCancelled) }
+    val all by produceState(initialValue = emptyList<BillLite>(), reload, includeCancelled, includeQuotes) {
+        value = withContext(Dispatchers.IO) { billsLite(ctx, 0L, System.currentTimeMillis() + 86400000L, includeCancelled, includeQuotes) }
     }
+    // the period narrows what the folders and the export see; "all time" keeps the whole history
+    val periodRange = remember(period, fromTxt, toTxt) {
+        val cal = Calendar.getInstance()
+        fun startOfMonth(offset: Int): Long = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0); add(Calendar.MONTH, offset)
+        }.timeInMillis
+        when(period) {
+            "month" -> startOfMonth(0) to startOfMonth(1)
+            "last" -> startOfMonth(-1) to startOfMonth(0)
+            "fy" -> {
+                val y = cal.get(Calendar.YEAR)
+                val fyStartYear = if(cal.get(Calendar.MONTH) + 1 >= 4) y else y - 1
+                val from = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, fyStartYear); set(Calendar.MONTH, Calendar.APRIL); set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val to = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, fyStartYear + 1); set(Calendar.MONTH, Calendar.APRIL); set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                from to to
+            }
+            "custom" -> {
+                fun p(t: String): Long = try { SimpleDateFormat("dd-MM-yyyy", Locale.ENGLISH).parse(t.trim())?.time ?: 0L } catch(e: Exception) { 0L }
+                val f = p(fromTxt); val t2 = p(toTxt)
+                if(f > 0 && t2 > 0) f to (t2 + 86400000L) else 0L to Long.MAX_VALUE
+            }
+            else -> 0L to Long.MAX_VALUE
+        }
+    }
+    val inPeriod = remember(all, periodRange) { all.filter { it.ms >= periodRange.first && it.ms < periodRange.second } }
     val hits by produceState(initialValue = emptyList<BillLite>(), q, reload) {
         value = if(q.trim().length < 2) emptyList() else withContext(Dispatchers.IO) {
             billsLite(ctx, 0L, System.currentTimeMillis() + 86400000L, includeCancelled)
                 .filter { r -> r.inv.contains(q.trim(), true) || r.buyer.contains(q.trim(), true) || r.date.contains(q.trim(), true) }
         }
     }
-    val months = remember(all) { monthBuckets(all) }
+    val months = remember(inPeriod) { monthBuckets(inPeriod) }
     val monthRows = remember(all, openMonth) {
         openMonth?.let { m -> all.filter { it.ms >= m.startMs && it.ms < m.endMs } } ?: emptyList()
     }
     val days = remember(monthRows) { dayBuckets(monthRows) }
-    val thisMonthRows = remember(all) { all.filter { it.ms >= thisMonth.first && it.ms < thisMonth.second } }
-    val dueAll = remember(all) { all.sumOf { it.balance } }
-    val cancelledCount = remember(all) { all.count { it.cancelled } }
+    val thisMonthRows = remember(inPeriod) { inPeriod.filter { it.ms >= thisMonth.first && it.ms < thisMonth.second } }
+    val dueAll = remember(inPeriod) { inPeriod.sumOf { it.balance } }
+    val cancelledCount = remember(inPeriod) { inPeriod.count { it.cancelled } }
 
     if(sheetFor != null) {
         BillSheet(sheetFor!!, onClose = { sheetFor = null }, onChanged = { reload++ })
@@ -1588,11 +1625,58 @@ fun BillsScreen() {
                 CrmTile("Stored PDFs", storedPdfSize(ctx), Color(0xFF1A1A1A), Modifier.weight(1f))
             }
         }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
+            listOf("month" to "This month", "last" to "Last month", "fy" to "This FY",
+                   "custom" to "Dates", "all" to "All time").forEach { (id, label) ->
+                val on = period == id
+                OutlinedButton(onClick = { period = id }, modifier = Modifier.padding(end = 6.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
+                    Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                }
+            }
+        }
+        if(period == "custom") Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            OutlinedTextField(fromTxt, { fromTxt = it }, label = { Text("From dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
+            Spacer(Modifier.width(5.dp))
+            OutlinedTextField(toTxt, { toTxt = it }, label = { Text("To dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
+        }
         OutlinedTextField(q, { q = it }, label = { Text("Search invoice, buyer, date") },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = includeCancelled, onCheckedChange = { includeCancelled = it })
-            Text("Show cancelled", fontSize = 10.sp)
+            Text("Cancelled", fontSize = 10.sp)
+            Spacer(Modifier.width(12.dp))
+            Checkbox(checked = includeQuotes, onCheckedChange = { includeQuotes = it })
+            Text("Quotes", fontSize = 10.sp)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = {
+                val intent = createDocIntent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "Bills_" + SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date()) + ".xlsx")
+                launchPicker(ctx, intent, MainActivity.RC_BILLS_XLSX) { uri ->
+                    if(uri == null) return@launchPicker
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            try {
+                                val data = mutableListOf<List<Any>>()
+                                data.add(listOf("Date", "Bill", "Buyer", "Phone", "Total", "Paid", "Balance", "Status"))
+                                inPeriod.sortedBy { it.ms }.forEach { r ->
+                                    data.add(listOf(r.date, r.inv, r.buyer, r.phone, Math.round(r.total * 100.0) / 100.0,
+                                        Math.round((r.total - r.balance) * 100.0) / 100.0, Math.round(r.balance * 100.0) / 100.0,
+                                        if(r.cancelled) "CANCELLED" else if(r.quote) "QUOTE" else "BILL"))
+                                }
+                                data.add(emptyList())
+                                data.add(listOf("Bills", inPeriod.count { !it.quote && !it.cancelled },
+                                    "Value", Math.round(inPeriod.filter { !it.quote && !it.cancelled }.sumOf { it.total } * 100.0) / 100.0,
+                                    "Due", Math.round(inPeriod.sumOf { it.balance } * 100.0) / 100.0))
+                                ctx.contentResolver.openOutputStream(uri)?.use { it.write(xlsxBytes(data, "Bills")) }
+                                true
+                            } catch(e: Exception) { false }
+                        }
+                        Toast.makeText(ctx, if(ok) "Exported " + inPeriod.size + " bill(s)" else "Could not write the file", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }) { Text("EXPORT", fontSize = 9.sp) }
         }
 
         if(q.trim().length >= 2) {
@@ -7003,10 +7087,11 @@ val INDIAN_LENDERS = listOf(
 data class BillLite(val ms: Long, val inv: String, val date: String, val buyer: String,
                     val total: Double, val balance: Double, val cancelled: Boolean, val quote: Boolean)
 
-fun billsLite(ctx: Context, fromMs: Long, toMs: Long, includeCancelled: Boolean = false): List<BillLite> {
+fun billsLite(ctx: Context, fromMs: Long, toMs: Long, includeCancelled: Boolean = false, includeQuotes: Boolean = false): List<BillLite> {
     val out = mutableListOf<BillLite>()
     try {
-        val where = StringBuilder("WHERE ms >= ? AND ms < ? AND IFNULL(quote,0) = 0")
+        val where = StringBuilder("WHERE ms >= ? AND ms < ?")
+        if(!includeQuotes) where.append(" AND IFNULL(quote,0) = 0")
         if(!includeCancelled) where.append(" AND IFNULL(cancelled,0) = 0")
         db(ctx).readableDatabase.rawQuery(
             "SELECT ms, IFNULL(inv,''), IFNULL(date,''), IFNULL(buyer,''), IFNULL(total,0), IFNULL(balance,0), " +
