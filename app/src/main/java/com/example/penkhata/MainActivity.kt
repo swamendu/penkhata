@@ -28,6 +28,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -1497,8 +1498,6 @@ fun BillsScreen() {
     var openMonth by remember { mutableStateOf<BillBucket?>(null) }
     var openDay by remember { mutableStateOf<BillBucket?>(null) }
     var sheetFor by remember { mutableStateOf<Long?>(null) }
-    val scroll = rememberScrollState()
-    val collapsed by remember { derivedStateOf { scroll.value > 60 } }
 
     val thisMonth = remember {
         val c = Calendar.getInstance().apply {
