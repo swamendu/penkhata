@@ -3881,6 +3881,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }
             Text("Manual khata plus unpaid balances on bills", fontSize = 10.sp)
         }}
+        }
         item {
             // who has owed longest, before who owes most
             val nowMs = System.currentTimeMillis()
