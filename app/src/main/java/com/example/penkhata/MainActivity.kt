@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.40 · links"
+const val APP_VERSION = "9.41 · margin links"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -2421,6 +2421,8 @@ fun SchemeScreen() {
 fun MarginScreen() {
     val ctx = LocalContext.current
     var monthOffset by rememberSaveable { mutableStateOf(0) }
+    var openBrand by remember { mutableStateOf("") }
+    var openBill by remember { mutableStateOf<Long?>(null) }
     val monthStart = remember(monthOffset) {
         Calendar.getInstance().apply {
             set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
@@ -2591,6 +2593,8 @@ fun SupplierPayScreen() {
             }) { Text("SAVE") } },
             dismissButton = { TextButton(onClick = { paying = null }) { Text("CANCEL") } })
     }
+
+    if(openBill != null) BillSheet(openBill!!, onClose = { openBill = null }, onChanged = { })
 
     LazyColumn(Modifier.padding(14.dp)) {
         item {
@@ -7095,8 +7099,10 @@ fun salesDayIsEmpty(ctx: Context): Boolean {
 // ---------------------------------------------------------------- margin
 // The number a shop actually needs: what came in, minus what it cost, plus what the brand owes,
 // minus what the shop itself gave away. A scheme that pays 3,500 but costs 700 is not 3,500 of income.
+data class MarginBill(val ms: Long, val inv: String, val day: String, val sales: Double, val margin: Double)
 data class MarginLine(val brand: String, val sales: Double, val cogs: Double, val scheme: Double,
-                      val dealerShare: Double, val subsidy: Double) {
+                      val dealerShare: Double, val subsidy: Double,
+                      val bills: List<MarginBill> = emptyList()) {
     val gross: Double get() = sales - cogs
     val net: Double get() = gross + scheme - dealerShare - subsidy
 }
@@ -7114,6 +7120,7 @@ data class MarginReport(val lines: List<MarginLine> = emptyList(), val bills: In
 
 fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
     val perBrand = LinkedHashMap<String, MutableList<Double>>()   // sales, cogs, scheme, share, subsidy
+    val perBill = LinkedHashMap<String, MutableList<MarginBill>>()
     var bills = 0; var noCost = 0; var awaiting = 0.0
     try {
         val schemeByBill = HashMap<Long, Pair<Double, Double>>()
@@ -7133,7 +7140,7 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
             }
         }
         db(ctx).readableDatabase.rawQuery(
-            "SELECT ms, IFNULL(total,0), IFNULL(cogs,0), IFNULL(lines,'') FROM bills " +
+            "SELECT ms, IFNULL(total,0), IFNULL(cogs,0), IFNULL(lines,''), IFNULL(inv,''), IFNULL(date,'') FROM bills " +
             "WHERE ms >= ? AND ms < ? AND IFNULL(quote,0) = 0 AND IFNULL(cancelled,0) = 0",
             arrayOf(fromMs.toString(), toMs.toString())).use { c ->
             while(c.moveToNext()) {
@@ -7159,6 +7166,9 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
                     row[2] += sch.first * share
                     row[3] += sch.second * share
                     row[4] += sub * share
+                    perBill.getOrPut(brand) { mutableListOf() }.add(MarginBill(
+                        ms, c.getString(4) ?: "", c.getString(5) ?: "", amt,
+                        amt - cogs * share + sch.first * share - sch.second * share - sub * share))
                 }
                 if(lines.isEmpty()) {
                     val row = perBrand.getOrPut("OTHER") { mutableListOf(0.0, 0.0, 0.0, 0.0, 0.0) }
@@ -7167,8 +7177,9 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
             }
         }
     } catch(e: Exception) { }
-    val out = perBrand.map { (b, v) -> MarginLine(b, v[0], v[1], v[2], v[3], v[4]) }
-        .sortedByDescending { it.sales }
+    val out = perBrand.map { (b, v) ->
+        MarginLine(b, v[0], v[1], v[2], v[3], v[4], perBill[b]?.sortedByDescending { it.ms } ?: emptyList())
+    }.sortedByDescending { it.sales }
     return MarginReport(out, bills, noCost, awaiting)
 }
 
