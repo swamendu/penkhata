@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.36 · ledger tabs"
+const val APP_VERSION = "9.37 · matrix tap"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -4008,15 +4008,17 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 Divider()
                 top.forEach { acc ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                        Text(acc.party, fontSize = 9.sp, modifier = Modifier.width(120.dp), maxLines = 1)
+                        Text(acc.party, fontSize = 9.sp, modifier = Modifier.width(120.dp).clickable { openParty = acc.party }, maxLines = 1)
                         cols.forEach { (_, from, to) ->
                             val v = invoices.filter { it.buyer.trim().equals(acc.party, true) && it.whenMs >= from && it.whenMs < to }
                                 .sumOf { it.total }
                             Text(if(v <= 0.5) "\u2013" else inr(v), fontSize = 8.sp,
-                                color = if(v <= 0.5) Color.Gray else Color(0xFF1A1A1A), modifier = Modifier.width(62.dp))
+                                color = if(v <= 0.5) Color.Gray else Color(0xFF1A1A1A),
+                                modifier = Modifier.width(62.dp).clickable { if(v > 0.5) openParty = acc.party })
                         }
                         Text(inr(acc.net), fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                            color = if(acc.net > 0.5) Color.Red else Color(0xFF2E7D32), modifier = Modifier.width(70.dp))
+                            color = if(acc.net > 0.5) Color.Red else Color(0xFF2E7D32),
+                            modifier = Modifier.width(70.dp).clickable { openParty = acc.party })
                     }
                     Divider(color = Color(0x10000000))
                 }
