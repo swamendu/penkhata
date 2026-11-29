@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.34 · bills lazy"
+const val APP_VERSION = "9.35 · full backup"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -6745,6 +6745,72 @@ fun savePriceDrop(ctx: Context, d: PriceDrop): Long {
     } catch(e: Exception) { -1L }
 }
 
+// ---------------------------------------------------------------- backup tables
+// The tables a restore must carry. Everything a shop cannot re-enter by hand: what it received,
+// what it owes, what it lent, what it is owed, and which schemes it is chasing.
+val BACKUP_TABLES: List<Pair<String, List<String>>> = listOf(
+    "grn" to listOf("id","no","distributor","brand","date","docType","paperTotal","taxable","gst","total",
+        "creditDays","status","branch","createdAt","reversal","reversedAt"),
+    "grn_lines" to listOf("id","grnId","sku","model","variant","category","hsn","gstRate","units","price","taxable","identType"),
+    "units" to listOf("id","grnId","lineId","sku","serial1","serial2","cost","dateIn","status","billMs"),
+    "grn_payments" to listOf("id","grnId","distributor","ms","amount","mode","ref","note","kind"),
+    "finance" to listOf("ms","inv","date","buyer","phone","lender","tenure","loanId","downCash","downCard",
+        "downUpi","financed","dbd","dbdMode","disbursed","status","note","createdMs","settlementUtr","receivedAmt","settledDate"),
+    "settlements" to listOf("utr","bank","date","amount","mode","note","createdMs"),
+    "schemes" to listOf("id","name","brand","kind","scope","fromMs","toMs","perUnit","targetQty","targetAmt",
+        "companyShare","claimByMs","claimedAmt","status","note","planNo","dealerShare","needsImei","noCombine","settleBy"),
+    "scheme_models" to listOf("id","schemeId","modelCode","modelName","perUnit"),
+    "scheme_claims" to listOf("id","schemeId","billMs","inv","day","modelCode","imei","qty","amount","status","note","createdMs"),
+    "price_drops" to listOf("id","sku","model","oldDp","newDp","effectiveMs","heldUnits","claimAmt","note","createdMs"),
+    "audits" to listOf("ms","date","branch","countedBy","note","bookUnits","countedUnits","varianceUnits","bookValue","varianceValue"),
+    "audit_lines" to listOf("ms","stockId","model","brand","bookQty","countedQty","cost","missingSerials")
+)
+
+fun dumpTable(ctx: Context, table: String, cols: List<String>): org.json.JSONArray {
+    val arr = org.json.JSONArray()
+    try {
+        db(ctx).readableDatabase.rawQuery("SELECT " + cols.joinToString(",") + " FROM " + table, null).use { c ->
+            while(c.moveToNext()) {
+                val o = org.json.JSONObject()
+                for((idx, col) in cols.withIndex()) {
+                    when(c.getType(idx)) {
+                        android.database.Cursor.FIELD_TYPE_INTEGER -> o.put(col, c.getLong(idx))
+                        android.database.Cursor.FIELD_TYPE_FLOAT -> o.put(col, c.getDouble(idx))
+                        android.database.Cursor.FIELD_TYPE_NULL -> o.put(col, org.json.JSONObject.NULL)
+                        else -> o.put(col, c.getString(idx) ?: "")
+                    }
+                }
+                arr.put(o)
+            }
+        }
+    } catch(e: Exception) { }
+    return arr
+}
+
+fun restoreTable(ctx: Context, table: String, cols: List<String>, arr: org.json.JSONArray): Int {
+    var n = 0
+    try {
+        val w = db(ctx).writableDatabase
+        w.delete(table, null, null)
+        for(i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val cv = android.content.ContentValues()
+            for(col in cols) {
+                if(!o.has(col)) continue
+                when(val v = o.opt(col)) {
+                    null, org.json.JSONObject.NULL -> { }
+                    is Number -> cv.put(col, v.toDouble())
+                    is Boolean -> cv.put(col, if(v) 1 else 0)
+                    else -> cv.put(col, v.toString())
+                }
+            }
+            try { w.insertWithOnConflict(table, null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); n++ }
+            catch(e: Exception) { }
+        }
+    } catch(e: Exception) { }
+    return n
+}
+
 // ---------------------------------------------------------------- supplier payments
 // A payment can settle one challan, or sit on the distributor's account as a lump sum and be
 // applied later. Both are real, and confusing them is how a payable ledger stops reconciling.
@@ -8331,6 +8397,10 @@ fun backupJson(ctx: Context): String {
     root.put("ledger", ledger)
     root.put("expenses", expenses)
     root.put("stock", stockArr)
+    // everything a shop cannot type again by hand
+    for((table, cols) in BACKUP_TABLES) {
+        try { root.put(table, dumpTable(ctx, table, cols)) } catch(e: Exception) { }
+    }
     // the customer master is the shop's own list; it must survive a restore
     val custArr = JSONArray()
     try {
@@ -8681,6 +8751,13 @@ fun restoreJson(ctx: Context, text: String): String {
     try {
         // a restore replaces what is there, rather than merging two shops together
         for(t in listOf("bills", "ledger", "expenses", "stock")) w.delete(t, null, null)
+        // the newer tables are restored only when the file carries them: an older backup must not
+        // wipe what the phone already has
+        var extra = 0
+        for((table, cols) in BACKUP_TABLES) {
+            val arr = root.optJSONArray(table) ?: continue
+            extra += restoreTable(ctx, table, cols, arr)
+        }
         // the customer master is replaced only when the file actually carries one: an older
         // backup has no customers, and wiping the list would lose names that never billed
         if((root.optJSONArray("customers")?.length() ?: 0) > 0) w.delete("customers", null, null)
