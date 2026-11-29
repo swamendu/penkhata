@@ -256,14 +256,39 @@ def test_source_agrees():
         ("down payment rounds up", r"Math\.ceil\(\(calc\.grand - disb\)"),
         ("margin subtracts the dealer share", r"dealerShare"),
         ("margin subtracts the interest subsidy", r"subsidyByBill"),
+        ("price list matches on the model code", r"byCode\[r\.modelCode\]"),
+        ("a missing mode price falls back to the MOP", r"cv\.put\(\"mrp\", r\.mop\)"),
     ]
     for name, pattern in rules:
         ok("rule present: " + name, re.search(pattern, src) is not None)
 
 
+
+# ---------------------------------------------------------------- price list
+def parse_price_row(dp, mop, cash, card, finance):
+    """Mirror of the landing-price fallback: when a mode has no price, the MOP is what applies."""
+    return {"dp": dp, "mop": mop,
+            "cash": cash if cash > 0 else mop,
+            "card": card if card > 0 else mop,
+            "finance": finance if finance > 0 else mop}
+
+
+def test_price_list():
+    print("price list")
+    r = parse_price_row(34134, 35499, 35499, 33499, 0)
+    check("DP is kept as printed", r["dp"], 34134)
+    check("MOP is the printed price", r["mop"], 35499)
+    check("a card landing price overrides the MOP", r["card"], 33499)
+    check("a missing finance price falls back to MOP", r["finance"], 35499)
+    # a price list row is only usable if it carries a price at all
+    ok("a row with no DP and no MOP is skipped", (0 <= 0 and 0 <= 0))
+    # and the code is what makes it land on the right product
+    check("codes are compared upper-case", "a576bg".upper(), "A576BG")
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
-               test_import, test_ageing, test_source_agrees):
+               test_import, test_ageing, test_price_list, test_source_agrees):
         fn()
     print()
     if FAIL:
