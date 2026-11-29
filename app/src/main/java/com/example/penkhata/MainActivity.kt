@@ -3523,6 +3523,7 @@ fun InvoiceScreen(isQuote: Boolean) {
     var custResults by remember { mutableStateOf(listOf<BuyerInfo>()) }
     var bGst by rememberSaveable { mutableStateOf("") }; var bState by rememberSaveable { mutableStateOf("") }
     var iDesc by rememberSaveable { mutableStateOf("") }; var iSerial by rememberSaveable { mutableStateOf("") }
+    var iPrices by remember { mutableStateOf(emptyList<Pair<String, Double>>()) }
     var iHsn by rememberSaveable { mutableStateOf("") }; var iQty by rememberSaveable { mutableStateOf("1") }
     var iRate by rememberSaveable { mutableStateOf("") }; var iUnit by rememberSaveable { mutableStateOf("pcs") }
     var iTax by rememberSaveable { mutableStateOf(prefs.getString("defTax", "18") ?: "18") }
@@ -3793,6 +3794,21 @@ fun InvoiceScreen(isQuote: Boolean) {
                         } else iDesc = picked
                     }, Modifier.weight(1f), allowNew = true)
                 IconButton(onClick = { startImeiScan() }) { Icon(Icons.Default.QrCodeScanner, "Scan IMEI") }
+            }
+            // a price list carries a landing price per way of paying; show them, apply on tap
+            if(iPrices.any { it.second > 0.5 }) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp)) {
+                    iPrices.filter { it.second > 0.5 }.forEach { (label, price) ->
+                        val on = Math.abs((iRate.toDoubleOrNull() ?: 0.0) - price) < 0.5
+                        OutlinedButton(onClick = {
+                            iRate = if(price == price.toLong().toDouble()) price.toLong().toString() else price.toString()
+                        }, modifier = Modifier.padding(end = 5.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 1.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
+                            Text(label + " \u20b9" + inr(price), fontSize = 8.sp, color = if(on) Color.White else Color.Black)
+                        }
+                    }
+                }
             }
             if(iSerial.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Serial: " + iSerial, fontSize = 10.sp, color = Color(0xFF2E7D32), modifier = Modifier.weight(1f), maxLines = 2)
