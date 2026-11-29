@@ -3640,7 +3640,6 @@ fun InvoiceScreen(isQuote: Boolean) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("penkhata_data", android.content.Context.MODE_PRIVATE) }
     var offReload by remember { mutableStateOf(0) }
-    var mergeReload by remember { mutableStateOf(0) }
     val sellerState = prefs.getString("sState", "21") ?: "21"
     var invNo by rememberSaveable { mutableStateOf(nextInvoiceNo(ctx, prefs)) }
     var date by rememberSaveable { mutableStateOf(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())) }
@@ -6515,6 +6514,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
     var confirmMaster by remember { mutableStateOf(false) }
     var restoreAuto by remember { mutableStateOf<File?>(null) }
     var autoReload by remember { mutableStateOf(0) }
+     var mergeReload by remember { mutableStateOf(0) }
     var confirmAll by remember { mutableStateOf(false) }
     fun doRestoreBytes(bytes: ByteArray) {
         scope.launch {
