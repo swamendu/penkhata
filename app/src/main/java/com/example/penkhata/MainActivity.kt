@@ -2493,20 +2493,39 @@ fun MarginScreen() {
             fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
 
         Text("BY BRAND", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046), modifier = Modifier.padding(top = 12.dp))
+        // a brand opens its bills, so the number can be checked against the paper
         report.lines.forEach { l ->
+            val open = openBrand == l.brand
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text(l.brand, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("\\u20b9" + inr(l.sales), fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth().clickable { openBrand = if(open) "" else l.brand },
+                    Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text((if(open) "\u25be " else "\u25b8 ") + l.brand, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("\u20b9" + inr(l.sales), fontSize = 11.sp)
                 }
-                Text("cost \\u20b9" + inr(l.cogs) + (if(l.scheme > 0.5) "  \\u00b7  scheme +\\u20b9" + inr(l.scheme) else "") +
-                     (if(l.dealerShare > 0.5) "  \\u00b7  dealer \\u2212\\u20b9" + inr(l.dealerShare) else "") +
-                     (if(l.subsidy > 0.5) "  \\u00b7  subsidy \\u2212\\u20b9" + inr(l.subsidy) else ""),
+                Text("cost \u20b9" + inr(l.cogs) + (if(l.scheme > 0.5) "  \u00b7  scheme +\u20b9" + inr(l.scheme) else "") +
+                     (if(l.dealerShare > 0.5) "  \u00b7  dealer \u2212\u20b9" + inr(l.dealerShare) else "") +
+                     (if(l.subsidy > 0.5) "  \u00b7  subsidy \u2212\u20b9" + inr(l.subsidy) else ""),
                     fontSize = 8.sp, color = Color.Gray)
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text("margin \\u20b9" + inr(l.net) + (if(l.sales > 0) "  (" + String.format("%.1f", l.net * 100.0 / l.sales) + "%)" else ""),
+                    Text("margin \u20b9" + inr(l.net) + (if(l.sales > 0) "  (" + String.format("%.1f", l.net * 100.0 / l.sales) + "%)" else ""),
                         fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if(l.net < 0) Color.Red else Color(0xFF2E7D32))
-                    Text("gross \\u20b9" + inr(l.gross), fontSize = 9.sp, color = Color.Gray)
+                    Text("gross \u20b9" + inr(l.gross), fontSize = 9.sp, color = Color.Gray)
+                }
+                if(open) {
+                    Spacer(Modifier.height(4.dp))
+                    l.bills.take(30).forEach { b ->
+                        Row(Modifier.fillMaxWidth().clickable { openBill = b.ms }.padding(vertical = 2.dp),
+                            Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(b.inv, fontSize = 9.sp, maxLines = 1)
+                                Text(b.day + "  \u00b7  \u20b9" + inr(b.sales), fontSize = 8.sp, color = Color.Gray)
+                            }
+                            Text("margin \u20b9" + inr(b.margin), fontSize = 8.sp,
+                                color = if(b.margin < 0) Color.Red else Color(0xFF2E7D32))
+                            Text("  \u203a", fontSize = 10.sp, color = Color.Gray)
+                        }
+                    }
+                    if(l.bills.size > 30) Text("and " + (l.bills.size - 30) + " more in this month", fontSize = 8.sp, color = Color.Gray)
                 }
             }
             Divider(color = Color(0x14000000))
