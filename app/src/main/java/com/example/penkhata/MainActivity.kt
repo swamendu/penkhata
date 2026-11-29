@@ -2440,6 +2440,8 @@ fun MarginScreen() {
         value = withContext(Dispatchers.IO) { loadMargin(ctx, monthStart, monthEnd) }
     }
 
+    if(openBill != null) BillSheet(openBill!!, onClose = { openBill = null }, onChanged = { })
+
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("MARGIN", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2593,8 +2595,6 @@ fun SupplierPayScreen() {
             }) { Text("SAVE") } },
             dismissButton = { TextButton(onClick = { paying = null }) { Text("CANCEL") } })
     }
-
-    if(openBill != null) BillSheet(openBill!!, onClose = { openBill = null }, onChanged = { })
 
     LazyColumn(Modifier.padding(14.dp)) {
         item {
