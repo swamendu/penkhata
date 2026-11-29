@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.42 · model code"
+const val APP_VERSION = "9.43 · price list"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1172,6 +1172,7 @@ class MainActivity : FragmentActivity() {
         const val RC_REGISTER = 4206
         const val RC_CAMERA = 4207
         const val RC_IMPORT = 4208
+        const val RC_PRICE_LIST = 4211
         const val RC_XLSX_REPORT = 4209
         const val RC_BILLS_XLSX = 4210
         val pickers = mutableMapOf<Int, (android.net.Uri?) -> Unit>()
@@ -1456,6 +1457,7 @@ fun MainAppScreen() {
         "schemes" -> SchemeScreen()
         "margin" -> MarginScreen()
         "supplierpay" -> SupplierPayScreen()
+        "pricelist" -> PriceListScreen()
         else -> SettingsScreen(hasPin(prefs), onDataChanged = { dataVersion++ },
             onPinSave = { new -> storePin(prefs, new); hasPinState = hasPin(prefs) }, startTab = settingsStart)
             }}}
@@ -1480,6 +1482,7 @@ fun MainAppScreen() {
                     "schemes" to "Schemes",
                     "margin" to "Margin",
                     "supplierpay" to "Supplier payments",
+                    "pricelist" to "Price list",
                     "settings" to "Settings"
                 ).forEach { (id, label) ->
                     Text(label, fontSize = 14.sp, modifier = Modifier.fillMaxWidth()
@@ -2537,6 +2540,109 @@ fun MarginScreen() {
         if(report.lines.isEmpty()) Text("No bills in " + monthLabel + ". Step back a month, or make a bill and this fills itself.", fontSize = 11.sp, color = Color.Gray,
             modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(40.dp))
+    }
+}
+
+// ---------------------------------------------------------------- price list screen
+@Composable
+fun PriceListScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var plan by remember { mutableStateOf<PricePlan?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var brand by rememberSaveable { mutableStateOf("") }
+    var createMissing by rememberSaveable { mutableStateOf(true) }
+    var done by remember { mutableStateOf("") }
+    val brands = remember { loadBrands(ctx) }
+    val priced = remember(done) { loadSkuPrices(ctx) }
+
+    LazyColumn(Modifier.padding(14.dp)) {
+        item {
+            Text("PRICE LIST", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Import the sheet a brand sends. It sets DP, MOP and the landing price for cash, card and finance on each model code.",
+                fontSize = 9.sp, color = Color.Gray)
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                }
+                launchPicker(ctx, intent, MainActivity.RC_PRICE_LIST) { uri ->
+                    if(uri == null) return@launchPicker
+                    busy = true
+                    scope.launch {
+                        val rows = withContext(Dispatchers.IO) { readXlsxRows(ctx, uri) }
+                        plan = withContext(Dispatchers.Default) { parsePriceList(rows) }
+                        busy = false
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if(busy) "READING..." else "CHOOSE A PRICE LIST") }
+            Spacer(Modifier.height(6.dp))
+            Text(priced.size.toString() + " product(s) already carry a price.", fontSize = 9.sp, color = Color.Gray)
+            if(done.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(done, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+            }
+        }
+
+        val p = plan
+        if(p != null) {
+            item {
+                Spacer(Modifier.height(10.dp))
+                if(p.error.isNotBlank()) {
+                    Text(p.error, fontSize = 10.sp, color = Color.Red)
+                } else {
+                    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) {
+                        Text("FOUND IN THE SHEET", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Priced rows", fontSize = 10.sp); Text(p.rows.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        if(p.noCode > 0) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                            Text("Rows without a model code", fontSize = 10.sp); Text(p.noCode.toString(), fontSize = 10.sp, color = Color(0xFFB26A00))
+                        }
+                        Text("These match a product by its model code. Products without a code are matched by name, and anything unmatched can be created.",
+                            fontSize = 8.sp, color = Color.Gray)
+                    }}
+                    Spacer(Modifier.height(8.dp))
+                    Text("First five rows", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    p.rows.take(5).forEach { r ->
+                        Text(r.modelCode + (if(r.modelName.isBlank()) "" else "  \u00b7  " + r.modelName) +
+                             "   DP " + inr(r.dp) + "  MOP " + inr(r.mop) +
+                             (if(r.card > 0) "  card " + inr(r.card) else ""),
+                            fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    PickerField("Brand for new products", brand, brands, { brand = it }, Modifier.fillMaxWidth(), allowNew = true)
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = createMissing, onCheckedChange = { createMissing = it })
+                        Text("Create a product for codes I do not have yet", fontSize = 9.sp)
+                    }
+                    Button(onClick = {
+                        busy = true
+                        scope.launch {
+                            val out = withContext(Dispatchers.IO) { applyPriceList(ctx, p, brand.trim().uppercase(), createMissing) }
+                            busy = false
+                            plan = null
+                            done = "Imported: " + out.matched + " updated, " + out.created + " created" +
+                                (if(out.skipped > 0) ", " + out.skipped + " skipped" else "")
+                        }
+                    }, enabled = !busy && (createMissing || brand.isNotBlank()), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Text(if(busy) "IMPORTING..." else "IMPORT " + p.rows.size + " ROWS")
+                    }
+                }
+            }
+        }
+
+        if(priced.isNotEmpty()) item {
+            Spacer(Modifier.height(12.dp))
+            Text("PRICES IN THE APP", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            Text("SKU \u00b7 DP \u00b7 MOP \u00b7 cash \u00b7 card \u00b7 finance", fontSize = 8.sp, color = Color.Gray)
+        }
+        items(priced.take(60)) { (sku, v) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
+                Text(sku, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(inr(v[0]) + " \u00b7 " + inr(v[1]) + (if(v[3] > 0) " \u00b7 " + inr(v[3]) else ""),
+                    fontSize = 8.sp, color = Color.Gray)
+            }
+        }
+        item { Spacer(Modifier.height(40.dp)) }
     }
 }
 
@@ -7394,6 +7500,114 @@ fun schemeProgress(rows: List<SaleRow>, s: Scheme): SchemeProgress {
     }
 }
 
+// ---------------------------------------------------------------- price list
+// A brand's price list is one row per model code, with a dealer price and a landing price for each
+// way the customer can pay. Importing it is the difference between typing 300 models and picking a file.
+data class PriceRow(val modelCode: String, val modelName: String, val dp: Double, val mop: Double,
+                    val cash: Double, val card: Double, val finance: Double)
+
+data class PricePlan(val rows: List<PriceRow> = emptyList(), val matched: Int = 0, val created: Int = 0,
+                     val noCode: Int = 0, val skipped: Int = 0, val error: String = "")
+
+fun parsePriceList(all: List<List<String>>): PricePlan {
+    // find the header row: the one that mentions a model and a price
+    var headerIdx = -1
+    for((i, row) in all.withIndex()) {
+        val t = row.joinToString(" ").uppercase(Locale.ENGLISH)
+        if(t.contains("MODEL") && (t.contains("DP") || t.contains("MOP"))) { headerIdx = i; break }
+    }
+    if(headerIdx < 0) return PricePlan(error = "No header row found. A price list needs a MODEL column and a DP or MOP column.")
+    val head = all[headerIdx].map { it.trim().uppercase(Locale.ENGLISH) }
+    fun col(vararg names: String): Int = head.indexOfFirst { h -> names.any { n -> h == n || h.startsWith(n) } }
+    val cCode = col("MODEL CODE", "MODELCODE", "MODEL CD")
+    val cName = col("MODEL NAME", "MODEL")
+    val cDp = col("DP")
+    val cMop = col("MOP")
+    val cCash = col("LANDING FOR CASH", "CASH LANDING", "CASH")
+    val cCard = col("LANDING FOR CARD", "CARD LANDING", "CARD")
+    val cFin = col("SF+ LANDING", "NBFC LANDING", "FINANCE")
+    val rows = mutableListOf<PriceRow>()
+    var noCode = 0
+    for(i in (headerIdx + 1) until all.size) {
+        val r = all[i]
+        fun cell(idx: Int): String = if(idx >= 0 && idx < r.size) r[idx].trim() else ""
+        fun num(idx: Int): Double = cell(idx).replace(",", "").replace("\u20b9", "").trim().toDoubleOrNull() ?: 0.0
+        val code = cell(cCode).uppercase(Locale.ENGLISH)
+        val name = cell(cName)
+        val dp = num(cDp); val mop = num(cMop)
+        if(code.isBlank() && name.isBlank()) continue
+        if(dp <= 0.0 && mop <= 0.0) continue
+        if(code.isBlank()) noCode++
+        rows.add(PriceRow(code, name, dp, mop, num(cCash), num(cCard), num(cFin)))
+    }
+    if(rows.isEmpty()) return PricePlan(error = "The sheet has a header but no priced rows under it.")
+    return PricePlan(rows, 0, 0, noCode)
+}
+
+fun applyPriceList(ctx: Context, plan: PricePlan, brand: String, createMissing: Boolean): PricePlan {
+    var matched = 0; var created = 0; var skipped = 0
+    try {
+        val dbh = db(ctx).writableDatabase
+        val byCode = HashMap<String, String>()   // modelCode -> sku
+        dbh.rawQuery("SELECT sku, IFNULL(modelCode,'') FROM skus", null).use { c ->
+            while(c.moveToNext()) {
+                val code = (c.getString(1) ?: "").uppercase(Locale.ENGLISH)
+                if(code.isNotBlank()) byCode[code] = c.getString(0) ?: ""
+            }
+        }
+        dbh.beginTransaction()
+        try {
+            for(r in plan.rows) {
+                val sku = byCode[r.modelCode]
+                if(sku != null) {
+                    val cv = android.content.ContentValues()
+                    if(r.dp > 0) cv.put("dp", r.dp)
+                    if(r.mop > 0) cv.put("mop", r.mop)
+                    if(r.mop > 0) cv.put("mrp", r.mop)
+                    if(r.cash > 0) cv.put("cashPrice", r.cash)
+                    if(r.card > 0) cv.put("cardPrice", r.card)
+                    if(r.finance > 0) cv.put("financePrice", r.finance)
+                    if(cv.size() > 0) { dbh.update("skus", cv, "sku = ?", arrayOf(sku)); matched++ }
+                    else skipped++
+                } else if(createMissing && r.modelCode.isNotBlank() && brand.isNotBlank()) {
+                    val cv = android.content.ContentValues()
+                    cv.put("sku", r.modelCode)
+                    cv.put("brand", brand)
+                    cv.put("category", "Mobile")
+                    cv.put("model", r.modelName.ifBlank { r.modelCode })
+                    cv.put("variant", "")
+                    cv.put("hsn", "")
+                    cv.put("gstRate", 18.0)
+                    cv.put("mrp", r.mop)
+                    cv.put("mop", r.mop)
+                    cv.put("dp", r.dp)
+                    cv.put("cashPrice", r.cash)
+                    cv.put("cardPrice", r.card)
+                    cv.put("financePrice", r.finance)
+                    cv.put("modelCode", r.modelCode)
+                    cv.put("identType", "SERIAL")
+                    try { dbh.insertWithOnConflict("skus", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); created++ }
+                    catch(e: Exception) { skipped++ }
+                } else skipped++
+            }
+            dbh.setTransactionSuccessful()
+        } finally { dbh.endTransaction() }
+    } catch(e: Exception) { return plan.copy(error = "Import failed: " + (e.message ?: "unknown")) }
+    return plan.copy(matched = matched, created = created, skipped = skipped)
+}
+
+fun loadSkuPrices(ctx: Context): List<Pair<String, DoubleArray>> {
+    val out = mutableListOf<Pair<String, DoubleArray>>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT sku, IFNULL(dp,0), IFNULL(mop,0), IFNULL(cashPrice,0), IFNULL(cardPrice,0), IFNULL(financePrice,0) FROM skus " +
+            "WHERE IFNULL(mop,0) > 0 OR IFNULL(dp,0) > 0", null).use { c ->
+            while(c.moveToNext()) out.add((c.getString(0) ?: "") to doubleArrayOf(c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getDouble(4), c.getDouble(5)))
+        }
+    } catch(e: Exception) { }
+    return out
+}
+
 // ---------------------------------------------------------------- sales report
 // One row per unit sold, taken from the bill lines, so the report can be sliced by brand,
 // model, price band and day exactly like the register the shop already uses.
@@ -8242,7 +8456,9 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             "branch" to "TEXT DEFAULT ''", "series" to "TEXT DEFAULT ''",
             "salesman" to "TEXT DEFAULT ''", "deliveryDate" to "TEXT DEFAULT ''"))
         healColumns(db, "stock", listOf("brand" to "TEXT DEFAULT ''", "cls" to "TEXT DEFAULT ''", "variant" to "TEXT DEFAULT ''"))
-        healColumns(db, "skus", listOf("modelId" to "INTEGER DEFAULT 0", "modelCode" to "TEXT DEFAULT ''"))
+        healColumns(db, "skus", listOf("modelId" to "INTEGER DEFAULT 0", "modelCode" to "TEXT DEFAULT ''",
+            "dp" to "REAL DEFAULT 0", "mop" to "REAL DEFAULT 0",
+            "cashPrice" to "REAL DEFAULT 0", "cardPrice" to "REAL DEFAULT 0", "financePrice" to "REAL DEFAULT 0"))
         healColumns(db, "grn", listOf("reversal" to "TEXT DEFAULT ''", "reversedAt" to "INTEGER DEFAULT 0"))
         try {
             safeExec(db, """CREATE TABLE IF NOT EXISTS stock_adjust(id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER,
