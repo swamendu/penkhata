@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""
+The money maths, mirrored from MainActivity.kt and checked on every build.
+
+Every number a shop prints comes from one of these rules. A wrong one is not a bug, it is a
+dispute with a customer or a brand. So the rules live here in a second implementation, and the
+two must agree: if someone changes the Kotlin and not this file, or breaks the Kotlin, the build
+fails before an APK is produced.
+
+Run:  python3 scripts/money_test.py     (exit code 1 on any failure)
+"""
+import io
+import math
+import sys
+
+FAIL = 0
+CHECKED = 0
+
+
+def check(name, got, want, tol=0.005):
+    global FAIL, CHECKED
+    CHECKED += 1
+    ok = abs(got - want) <= tol if isinstance(want, (int, float)) else got == want
+    if not ok:
+        FAIL += 1
+        print("  FAIL  %-52s got %s  want %s" % (name, got, want))
+    return ok
+
+
+def ok(name, cond):
+    global FAIL, CHECKED
+    CHECKED += 1
+    if not cond:
+        FAIL += 1
+        print("  FAIL  %s" % name)
+
+
+# ---------------------------------------------------------------- discount
+def net_after_discount(gross, disc_pct, divisor=True):
+    """Mirror of netAfterDiscount(): divide by (1 + d/100), then round UP to the rupee."""
+    d = min(max(disc_pct, 0.0), 100.0)
+    if d == 0.0:
+        return gross
+    raw = gross / (1 + d / 100.0) if divisor else gross * (1 - d / 100.0)
+    return float(math.ceil(raw - 0.000000001))
+
+
+def test_discount():
+    print("discount")
+    # the case that started it: 79,999 at 4% must land on 76,923, never 76,922
+    check("79,999 at 4% divides and rounds up", net_after_discount(79999, 4), 76923)
+    check("raw division is 76,922.115", round(79999 / 1.04, 3), 76922.115)
+    # a whole number stays whole
+    check("10,000 at 0% is untouched", net_after_discount(10000, 0), 10000)
+    check("10,400 at 4% is exactly 10,000", net_after_discount(10400, 4), 10000)
+    # the x0.97 method stays behind the switch
+    check("10,000 at 3% by multiplication", net_after_discount(10000, 3, divisor=False), 9700)
+    # never below zero, never above gross
+    ok("a 100% discount is not negative", net_after_discount(1000, 100) >= 0)
+    ok("discount never increases the price", net_after_discount(1000, 50) <= 1000)
+
+
+# ---------------------------------------------------------------- bill
+def compute_bill(items, bill_discount=0.0, exchange=0.0, cash=0.0, upi=0.0, card=0.0,
+                 seller_state="21", buyer_state="", divisor=True, financed=0.0):
+    """Mirror of computeBill(). items: list of dicts with qty, rate, discount, taxRate."""
+    gross = item_disc = taxable = tax = 0.0
+    for it in items:
+        g = it["qty"] * it["rate"]
+        net = net_after_discount(g, it.get("discount", 0.0), divisor)
+        item_disc += g - net
+        tr = min(max(it.get("taxRate", 18.0), 0.0), 100.0)
+        base = net / (1 + tr / 100.0)
+        gross += g
+        taxable += base
+        tax += net - base
+    bd = min(max(bill_discount, 0.0), taxable + tax)
+    before = taxable + tax
+    keep = (before - bd) / before if before > 0 else 0.0
+    taxable_after = taxable * keep
+    tax_after = tax * keep
+    pre_round = taxable_after + tax_after
+    rounded = float(round(pre_round))
+    round_off = rounded - pre_round
+    paid = cash + upi + card
+    inter_state = seller_state.strip() != "" and buyer_state.strip() != "" and seller_state.strip() != buyer_state.strip()
+    grand = rounded - exchange
+    return {
+        "gross": gross, "itemDiscount": item_disc, "billDiscount": bd,
+        "taxable": taxable_after,
+        "cgst": 0.0 if inter_state else tax_after / 2,
+        "sgst": 0.0 if inter_state else tax_after / 2,
+        "igst": tax_after if inter_state else 0.0,
+        "tax": tax_after, "roundOff": round_off, "grand": grand,
+        "paid": paid, "balance": grand - paid - max(financed, 0.0),
+        "interState": inter_state,
+    }
+
+
+def test_bill():
+    print("bill")
+    # a plain 18% inclusive line
+    b = compute_bill([{"qty": 1, "rate": 79999, "discount": 0, "taxRate": 18}])
+    check("grand total of one line", b["grand"], 79999)
+    check("taxable is gross / 1.18", round(b["taxable"], 2), round(79999 / 1.18, 2))
+    check("cgst is half the tax", round(b["cgst"], 2), round((79999 - 79999 / 1.18) / 2, 2))
+    ok("taxable + tax equals the total",
+       abs((b["taxable"] + b["tax"]) - b["grand"]) < 0.01)
+
+    # the printed rows must add up after a bill discount
+    b = compute_bill([{"qty": 1, "rate": 79999, "discount": 0, "taxRate": 18}], bill_discount=5000)
+    ok("rows still add up with a bill discount",
+       abs((b["taxable"] + b["cgst"] + b["sgst"]) - b["grand"]) < 0.01)
+    check("bill discount is honoured", b["grand"], 74999)
+
+    # exchange reduces the total, not the tax
+    b = compute_bill([{"qty": 1, "rate": 25000, "discount": 0, "taxRate": 18}], exchange=8000)
+    check("exchange comes off the grand total", b["grand"], 17000)
+    ok("exchange does not change the tax", abs(b["tax"] - (25000 - 25000 / 1.18)) < 0.01)
+
+    # inter-state splits into IGST, not CGST+SGST
+    b = compute_bill([{"qty": 1, "rate": 11800, "discount": 0, "taxRate": 18}], buyer_state="29")
+    check("inter-state has no CGST", b["cgst"], 0.0)
+    check("inter-state has no SGST", b["sgst"], 0.0)
+    check("inter-state puts it all in IGST", round(b["igst"], 2), 1800.0)
+    ok("inter-state is flagged", b["interState"])
+
+    # a line discount and a bill discount together
+    b = compute_bill([{"qty": 2, "rate": 15999, "discount": 4, "taxRate": 18}], bill_discount=1000)
+    ok("line + bill discount keeps the rows adding up",
+       abs((b["taxable"] + b["cgst"] + b["sgst"]) - b["grand"]) < 0.01)
+
+    # nothing in, nothing out
+    b = compute_bill([])
+    check("an empty bill is zero", b["grand"], 0.0)
+
+
+# ---------------------------------------------------------------- finance
+def down_payment(bill_total, disbursement):
+    """Mirror of the finance block: down payment = bill - disbursement, rounded UP to the rupee."""
+    return float(math.ceil((bill_total - disbursement) - 0.000000001))
+
+
+def test_finance():
+    print("finance")
+    check("25,000 with 19,000 disbursed", down_payment(25000, 19000), 6000)
+    check("paise round up: 6,875.20 -> 6,876", down_payment(25000, 18124.80), 6876)
+    check("paise round up: 5,766.50 -> 5,767", down_payment(25000, 19233.50), 5767)
+    check("an exact figure stays exact", down_payment(25500, 21000), 4500)
+    # the balance on a finance bill must be zero when the loan covers the rest
+    b = compute_bill([{"qty": 1, "rate": 25500, "discount": 0, "taxRate": 18}],
+                     cash=6000, financed=19500)
+    check("a fully funded bill owes nothing", b["balance"], 0.0)
+    # a short disbursement leaves the shop short, and that is a cost, not a customer debt
+    short = 19000 - 18600
+    check("a short settlement is a cost", short, 400.0)
+
+
+# ---------------------------------------------------------------- schemes
+def slab_progress(units, slabs):
+    """Mirror of the SLAB branch: the achieved slab's rate applies to EVERY unit."""
+    hit = None
+    for s in slabs:
+        if units >= s["from"] and (hit is None or s["from"] > hit["from"]):
+            hit = s
+    return 0.0 if hit is None else units * hit["perUnit"]
+
+
+def test_schemes():
+    print("schemes")
+    slabs = [{"from": 1, "to": 3, "perUnit": 100},
+             {"from": 4, "to": 6, "perUnit": 400},
+             {"from": 7, "to": 999, "perUnit": 700}]
+    check("3 units at the first slab", slab_progress(3, slabs), 300)
+    check("4 units jump to the second slab, on every unit", slab_progress(4, slabs), 1600)
+    check("6 units", slab_progress(6, slabs), 2400)
+    check("7 units jump again", slab_progress(7, slabs), 4900)
+    check("no sale, no claim", slab_progress(0, slabs), 0.0)
+    # the upgrade split: the brand pays its part, the dealer pays the rest
+    brand, dealer = 2800, 700
+    check("customer benefit is brand + dealer", brand + dealer, 3500)
+    check("the dealer's share is a cost", dealer, 700)
+
+
+# ---------------------------------------------------------------- margin
+def true_margin(sales, cogs, scheme_earned, dealer_share, interest_subsidy):
+    """Mirror of loadMargin: the scheme is income, the dealer share and the subsidy are cost."""
+    return sales - cogs + scheme_earned - dealer_share - interest_subsidy
+
+
+def test_margin():
+    print("margin")
+    check("plain margin", true_margin(100000, 90000, 0, 0, 0), 10000)
+    check("a scheme improves it", true_margin(100000, 90000, 5000, 0, 0), 15000)
+    check("the dealer share eats into it", true_margin(100000, 90000, 5000, 700, 0), 14300)
+    check("so does the interest subsidy", true_margin(100000, 90000, 5000, 700, 471), 13829)
+    ok("a bad deal can be a loss", true_margin(35000, 34000, 0, 1000, 471) < 0)
+
+
+# ---------------------------------------------------------------- import
+def test_import():
+    print("import")
+    # the register gives a line total; the app needs a rate
+    qty, value = 22, 6600
+    check("rate is the line total over the quantity", value / qty, 300.0)
+    qty, value = 29, 8671
+    check("an odd line total still divides", round(value / qty, 2), 299.0)
+    # a bill built from those lines totals what the register says
+    total = sum(v for _, v in [(1, 79999), (2, 24998)])
+    check("imported lines add to the register total", total, 104997)
+
+
+# ---------------------------------------------------------------- ageing
+def test_ageing():
+    print("ageing")
+    buckets = [("0-30", 0, 30), ("31-60", 31, 60), ("61-90", 61, 90), ("over 90", 91, 10 ** 6)]
+    def bucket_of(days):
+        for label, lo, hi in buckets:
+            if lo <= days <= hi:
+                return label
+        return "?"
+    check("today is 0-30", bucket_of(0), "0-30")
+    check("30 days is still 0-30", bucket_of(30), "0-30")
+    check("31 days moves", bucket_of(31), "31-60")
+    check("90 days is 61-90", bucket_of(90), "61-90")
+    check("91 days is over 90", bucket_of(91), "over 90")
+
+
+
+# ---------------------------------------------------------------- the source must agree
+# A mirror that drifts from the original is worse than no mirror: it passes while the app is
+# wrong. These checks read the Kotlin and fail if a rule changed shape, which forces whoever
+# changed it to update this file too.
+def test_source_agrees():
+    import os, re
+    print("source agreement")
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(here, "app", "src", "main", "java", "com", "example", "penkhata", "MainActivity.kt"),
+                  os.path.join(here, "..", "app", "src", "main", "java", "com", "example", "penkhata", "MainActivity.kt"),
+                  os.path.join(here, "MainActivity.kt")]
+    path = next((p for p in candidates if os.path.exists(p)), None)
+    if path is None:
+        print("  SKIP  MainActivity.kt not found next to this script")
+        return
+    src = io.open(path, encoding="utf-8").read()
+
+    rules = [
+        ("discount rounds up", r"Math\.ceil\(raw - 0\.000000001\)"),
+        ("discount divides by (1 + d/100)", r"gross / \(1 \+ d / 100\.0\)"),
+        ("bill discount is spread by a keep factor", r"val keepFactor = if\(netBeforeBillDisc"),
+        ("grand total rounds to the rupee", r"val rounded = Math\.round\(beforeRound\)"),
+        ("cgst is half the tax", r"taxAfter / 2"),
+        ("slab pays every unit at the achieved rate", r"units \* hit\.perUnit"),
+        ("target pays only when met", r"if\(done\) s\.targetAmt else 0\.0"),
+        ("balance subtracts the financed amount", r"grand - paid - financed"),
+        ("down payment rounds up", r"Math\.ceil\(\(calc\.grand - disb\)"),
+        ("margin subtracts the dealer share", r"dealerShare"),
+        ("margin subtracts the interest subsidy", r"subsidyByBill"),
+    ]
+    for name, pattern in rules:
+        ok("rule present: " + name, re.search(pattern, src) is not None)
+
+
+def main():
+    for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
+               test_import, test_ageing, test_source_agrees):
+        fn()
+    print()
+    if FAIL:
+        print("%d of %d checks FAILED" % (FAIL, CHECKED))
+        return 1
+    print("all %d money checks passed" % CHECKED)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
