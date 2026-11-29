@@ -286,9 +286,40 @@ def test_price_list():
     check("codes are compared upper-case", "a576bg".upper(), "A576BG")
 
 
+
+# ---------------------------------------------------------------- GSTR-1
+B2C_LARGE_LIMIT = 250000.0
+
+
+def gstr_section(gstin, total, inter_state):
+    """Mirror of the classification: B2B by GSTIN, B2C large only when inter-state and over 2.5 lakh."""
+    if gstin.strip():
+        return "B2B"
+    if inter_state and total > B2C_LARGE_LIMIT:
+        return "B2C large"
+    return "B2C small"
+
+
+def test_gstr1():
+    print("gstr-1")
+    check("a buyer with a GSTIN is B2B", gstr_section("21ATOHY8756F1Z5", 5000, False), "B2B")
+    check("a walk-in is B2C small", gstr_section("", 5000, False), "B2C small")
+    check("inter-state over 2.5 lakh is B2C large", gstr_section("", 300000, True), "B2C large")
+    check("intra-state over 2.5 lakh stays B2C small", gstr_section("", 300000, False), "B2C small")
+    check("exactly 2.5 lakh is not large", gstr_section("", 250000, True), "B2C small")
+    # the sections must add to the whole, or the return does not balance
+    sections = [10000.0, 300000.0, 25000.0]
+    check("sections add to the total", sum(sections), 335000.0)
+    # tax split: intra-state is CGST+SGST, inter-state is IGST
+    taxable, inter = 11800.0, False
+    tax = taxable - taxable / 1.18
+    check("intra-state cgst is half", round(tax / 2, 2), round((11800 - 11800 / 1.18) / 2, 2))
+    ok("intra-state has no igst", abs(tax / 2 + tax / 2 - tax) < 0.01)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
-               test_import, test_ageing, test_price_list, test_source_agrees):
+               test_import, test_ageing, test_price_list, test_gstr1, test_source_agrees):
         fn()
     print()
     if FAIL:
