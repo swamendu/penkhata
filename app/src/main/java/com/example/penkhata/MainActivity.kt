@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.43 · price list"
+const val APP_VERSION = "9.44 · mode prices"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -529,7 +529,9 @@ data class GrnLine(val sku: String, val model: String, val variant: String, val 
                    val gstRate: Double, val units: Int, val price: Double, val identType: String)
 data class SkuInfo(val sku: String, val brand: String, val category: String, val model: String, val variant: String,
                    val hsn: String, val gstRate: Double, val mrp: Double, val identType: String,
-                   val modelCode: String = "")
+                   val modelCode: String = "",
+                   val dp: Double = 0.0, val mop: Double = 0.0,
+                   val cashPrice: Double = 0.0, val cardPrice: Double = 0.0, val financePrice: Double = 0.0)
 data class StockUnit(val id: Long, val grnId: Long, val sku: String, val serial1: String, val serial2: String,
                      val cost: Double, val dateIn: String, val status: String)
 
@@ -625,21 +627,31 @@ fun migrateModels(ctx: Context) {
 fun loadSkus(ctx: Context): List<SkuInfo> {
     val out = mutableListOf<SkuInfo>()
     try {
-        db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'') FROM skus ORDER BY model, variant", null).use { c ->
+        db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'')," +
+            "IFNULL(dp,0),IFNULL(mop,0),IFNULL(cashPrice,0),IFNULL(cardPrice,0),IFNULL(financePrice,0) FROM skus ORDER BY model, variant", null).use { c ->
             while(c.moveToNext()) out.add(SkuInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "",
                 c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL",
-                c.getString(9) ?: ""))
+                c.getString(9) ?: "", c.getDouble(10), c.getDouble(11), c.getDouble(12), c.getDouble(13), c.getDouble(14)))
         }
     } catch(e: Exception) { }
     return out
 }
 fun findSku(ctx: Context, sku: String): SkuInfo? = try {
-    db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'') FROM skus WHERE sku=?", arrayOf(sku.trim())).use { c ->
+    db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'')," +
+        "IFNULL(dp,0),IFNULL(mop,0),IFNULL(cashPrice,0),IFNULL(cardPrice,0),IFNULL(financePrice,0) FROM skus WHERE sku=?", arrayOf(sku.trim())).use { c ->
         if(c.moveToFirst()) SkuInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "",
             c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL",
-            c.getString(9) ?: "") else null
+            c.getString(9) ?: "", c.getDouble(10), c.getDouble(11), c.getDouble(12), c.getDouble(13), c.getDouble(14)) else null
     }
 } catch(e: Exception) { null }
+// The prices a model carries, from whatever price list was imported. Empty when none has been.
+fun skuPricesFor(ctx: Context, model: String, variant: String): List<Pair<String, Double>> {
+    return try {
+        val k = loadSkus(ctx).firstOrNull { it.model.equals(model, true) && it.variant.equals(variant, true) } ?: return emptyList()
+        listOf("CASH" to k.cashPrice, "CARD" to k.cardPrice, "FINANCE" to k.financePrice, "MOP" to k.mop)
+    } catch(e: Exception) { emptyList() }
+}
+
 fun saveSku(ctx: Context, k: SkuInfo): String? {
     val cv = android.content.ContentValues()
     cv.put("sku", k.sku); cv.put("brand", k.brand); cv.put("category", k.category); cv.put("model", k.model)
@@ -3548,6 +3560,7 @@ fun InvoiceScreen(isQuote: Boolean) {
         iHsn = e.hsn
         if(e.mrp > 0.0) iRate = if(e.mrp == e.mrp.toLong().toDouble()) e.mrp.toLong().toString() else e.mrp.toString()
         iQty = "1"
+        iPrices = skuPricesFor(ctx, e.model, e.variant)
         Toast.makeText(ctx, "Filled from stock: " + e.model, Toast.LENGTH_SHORT).show()
     }
     fun applyCustomerByPhone(phoneNo: String) {
@@ -3776,6 +3789,7 @@ fun InvoiceScreen(isQuote: Boolean) {
                             iSerial = hit.second; iHsn = e.hsn
                             if(e.mrp > 0.0) iRate = if(e.mrp == e.mrp.toLong().toDouble()) e.mrp.toLong().toString() else e.mrp.toString()
                             iQty = "1"
+                            iPrices = skuPricesFor(ctx, e.model, e.variant)
                         } else iDesc = picked
                     }, Modifier.weight(1f), allowNew = true)
                 IconButton(onClick = { startImeiScan() }) { Icon(Icons.Default.QrCodeScanner, "Scan IMEI") }
