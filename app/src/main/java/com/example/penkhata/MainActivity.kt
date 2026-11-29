@@ -28,6 +28,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -93,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.33 · stock by brand"
+const val APP_VERSION = "9.34 · bills lazy"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1497,8 +1498,6 @@ fun BillsScreen() {
     var openMonth by remember { mutableStateOf<BillBucket?>(null) }
     var openDay by remember { mutableStateOf<BillBucket?>(null) }
     var sheetFor by remember { mutableStateOf<Long?>(null) }
-    val scroll = rememberScrollState()
-    val collapsed by remember { derivedStateOf { scroll.value > 60 } }
 
     val thisMonth = remember {
         val c = Calendar.getInstance().apply {
@@ -1551,6 +1550,17 @@ fun BillsScreen() {
         }
     }
     val months = remember(inPeriod) { monthBuckets(inPeriod) }
+    // the year heading and its months as one flat list, so each row is its own lazy item
+    val monthRowsFlat = remember(months) {
+        val out = mutableListOf<Pair<String, BillBucket?>>()
+        var lastYear = ""
+        for(m in months) {
+            val year = m.key.substring(0, 4)
+            if(year != lastYear) { lastYear = year; out.add(year to null) }
+            out.add("" to m)
+        }
+        out
+    }
     val monthRows = remember(all, openMonth) {
         openMonth?.let { m -> all.filter { it.ms >= m.startMs && it.ms < m.endMs } } ?: emptyList()
     }
@@ -1616,107 +1626,116 @@ fun BillsScreen() {
         return
     }
 
-    Column(Modifier.padding(14.dp).verticalScroll(scroll)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("BILLS", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text(if(all.isEmpty()) "" else all.size.toString() + " bills", fontSize = 10.sp, color = Color.Gray)
-        }
-        if(!collapsed) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                CrmTile("This month", thisMonthRows.size.toString() + " \u00b7 \u20b9" + inr(thisMonthRows.sumOf { it.total }), Color(0xFF1A1A1A), Modifier.weight(1f))
-                Spacer(Modifier.width(6.dp))
-                CrmTile("Outstanding", "\u20b9" + inr(dueAll), if(dueAll > 0.5) Color.Red else Color.Gray, Modifier.weight(1f))
+    // a lazy list, not a column: the month rows, the search hits and the folders all build only
+    // when they are on screen. The tiles collapse from the list state, not from a scroll listener,
+    // so a drag does not recompose the whole screen.
+    val listState = rememberLazyListState()
+    val collapsed = listState.firstVisibleItemIndex > 1 ||
+        (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > 40)
+    LazyColumn(Modifier.padding(14.dp), state = listState) {
+        item {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("BILLS", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text(if(all.isEmpty()) "" else all.size.toString() + " bills", fontSize = 10.sp, color = Color.Gray)
             }
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                CrmTile("Cancelled", cancelledCount.toString(), Color(0xFFB26A00), Modifier.weight(1f))
-                Spacer(Modifier.width(6.dp))
-                CrmTile("Stored PDFs", storedPdfSize(ctx), Color(0xFF1A1A1A), Modifier.weight(1f))
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
-            listOf("month" to "This month", "last" to "Last month", "fy" to "This FY",
-                   "custom" to "Dates", "all" to "All time").forEach { (id, label) ->
-                val on = period == id
-                OutlinedButton(onClick = { period = id }, modifier = Modifier.padding(end = 6.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+            if(!collapsed) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    CrmTile("This month", thisMonthRows.size.toString() + " \u00b7 \u20b9" + inr(thisMonthRows.sumOf { it.total }), Color(0xFF1A1A1A), Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    CrmTile("Outstanding", "\u20b9" + inr(dueAll), if(dueAll > 0.5) Color.Red else Color.Gray, Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    CrmTile("Cancelled", cancelledCount.toString(), Color(0xFFB26A00), Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    CrmTile("Stored PDFs", storedPdfSize(ctx), Color(0xFF1A1A1A), Modifier.weight(1f))
                 }
             }
         }
-        if(period == "custom") Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            OutlinedTextField(fromTxt, { fromTxt = it }, label = { Text("From dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
-            Spacer(Modifier.width(5.dp))
-            OutlinedTextField(toTxt, { toTxt = it }, label = { Text("To dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
-        }
-        OutlinedTextField(q, { q = it }, label = { Text("Search invoice, buyer, date") },
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = includeCancelled, onCheckedChange = { includeCancelled = it })
-            Text("Cancelled", fontSize = 10.sp)
-            Spacer(Modifier.width(12.dp))
-            Checkbox(checked = includeQuotes, onCheckedChange = { includeQuotes = it })
-            Text("Quotes", fontSize = 10.sp)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
-                val intent = createDocIntent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    "Bills_" + SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date()) + ".xlsx")
-                launchPicker(ctx, intent, MainActivity.RC_BILLS_XLSX) { uri ->
-                    if(uri == null) return@launchPicker
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) {
-                            try {
-                                val data = mutableListOf<List<Any>>()
-                                data.add(listOf("Date", "Bill", "Buyer", "Phone", "Total", "Paid", "Balance", "Status"))
-                                inPeriod.sortedBy { it.ms }.forEach { r ->
-                                    data.add(listOf(r.date, r.inv, r.buyer, r.phone, Math.round(r.total * 100.0) / 100.0,
-                                        Math.round((r.total - r.balance) * 100.0) / 100.0, Math.round(r.balance * 100.0) / 100.0,
-                                        if(r.cancelled) "CANCELLED" else if(r.quote) "QUOTE" else "BILL"))
-                                }
-                                data.add(emptyList())
-                                data.add(listOf("Bills", inPeriod.count { !it.quote && !it.cancelled },
-                                    "Value", Math.round(inPeriod.filter { !it.quote && !it.cancelled }.sumOf { it.total } * 100.0) / 100.0,
-                                    "Due", Math.round(inPeriod.sumOf { it.balance } * 100.0) / 100.0))
-                                ctx.contentResolver.openOutputStream(uri)?.use { it.write(xlsxBytes(data, "Bills")) }
-                                true
-                            } catch(e: Exception) { false }
-                        }
-                        Toast.makeText(ctx, if(ok) "Exported " + inPeriod.size + " bill(s)" else "Could not write the file", Toast.LENGTH_LONG).show()
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
+                listOf("month" to "This month", "last" to "Last month", "fy" to "This FY",
+                       "custom" to "Dates", "all" to "All time").forEach { (id, label) ->
+                    val on = period == id
+                    OutlinedButton(onClick = { period = id }, modifier = Modifier.padding(end = 6.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
+                        Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
                     }
                 }
-            }) { Text("EXPORT", fontSize = 9.sp) }
+            }
+            if(period == "custom") Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                OutlinedTextField(fromTxt, { fromTxt = it }, label = { Text("From dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
+                Spacer(Modifier.width(5.dp))
+                OutlinedTextField(toTxt, { toTxt = it }, label = { Text("To dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
+            }
+            OutlinedTextField(q, { q = it }, label = { Text("Search invoice, buyer, date") },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = includeCancelled, onCheckedChange = { includeCancelled = it })
+                Text("Cancelled", fontSize = 10.sp)
+                Spacer(Modifier.width(12.dp))
+                Checkbox(checked = includeQuotes, onCheckedChange = { includeQuotes = it })
+                Text("Quotes", fontSize = 10.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = {
+                    val intent = createDocIntent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "Bills_" + SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date()) + ".xlsx")
+                    launchPicker(ctx, intent, MainActivity.RC_BILLS_XLSX) { uri ->
+                        if(uri == null) return@launchPicker
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                try {
+                                    val data = mutableListOf<List<Any>>()
+                                    data.add(listOf("Date", "Bill", "Buyer", "Phone", "Total", "Paid", "Balance", "Status"))
+                                    inPeriod.sortedBy { it.ms }.forEach { r ->
+                                        data.add(listOf(r.date, r.inv, r.buyer, r.phone, Math.round(r.total * 100.0) / 100.0,
+                                            Math.round((r.total - r.balance) * 100.0) / 100.0, Math.round(r.balance * 100.0) / 100.0,
+                                            if(r.cancelled) "CANCELLED" else if(r.quote) "QUOTE" else "BILL"))
+                                    }
+                                    data.add(emptyList())
+                                    data.add(listOf("Bills", inPeriod.count { !it.quote && !it.cancelled },
+                                        "Value", Math.round(inPeriod.filter { !it.quote && !it.cancelled }.sumOf { it.total } * 100.0) / 100.0,
+                                        "Due", Math.round(inPeriod.sumOf { it.balance } * 100.0) / 100.0))
+                                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(xlsxBytes(data, "Bills")) }
+                                    true
+                                } catch(e: Exception) { false }
+                            }
+                            Toast.makeText(ctx, if(ok) "Exported " + inPeriod.size + " bill(s)" else "Could not write the file", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text("EXPORT", fontSize = 9.sp) }
+            }
         }
 
         if(q.trim().length >= 2) {
-            Text(hits.size.toString() + " result(s)", fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
-            hits.take(200).forEach { r -> BillRowView(r) { sheetFor = r.ms } }
+            item { Text(hits.size.toString() + " result(s)", fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp)) }
+            items(hits.take(200), key = { it.ms }) { r -> BillRowView(r) { sheetFor = r.ms } }
         } else if(months.isEmpty()) {
-            Text("No bills yet.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+            item { Text("No bills yet.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp)) }
         } else {
-            var lastYear = ""
-            months.forEach { m ->
-                val year = m.key.substring(0, 4)
-                if(year != lastYear) {
-                    lastYear = year
+            items(monthRowsFlat.size) { idx ->
+                val (year, m) = monthRowsFlat[idx]
+                if(m == null) {
                     Text(year, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                }
-                val open = openMonth?.key == m.key
-                Row(Modifier.fillMaxWidth().clickable { openMonth = m }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if(open) "\u25be" else "\u25b8", fontSize = 12.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(m.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(m.bills.toString() + (if(m.bills == 1) " bill" else " bills"), fontSize = 9.sp, color = Color.Gray)
+                } else {
+                    val open = openMonth?.key == m.key
+                    Row(Modifier.fillMaxWidth().clickable { openMonth = m }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if(open) "\u25be" else "\u25b8", fontSize = 12.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(m.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(m.bills.toString() + (if(m.bills == 1) " bill" else " bills"), fontSize = 9.sp, color = Color.Gray)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("\u20b9" + inr(m.total), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            if(m.due > 0.5) Text("due \u20b9" + inr(m.due), fontSize = 9.sp, color = Color.Red)
+                        }
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("\u20b9" + inr(m.total), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        if(m.due > 0.5) Text("due \u20b9" + inr(m.due), fontSize = 9.sp, color = Color.Red)
-                    }
+                    Divider(color = Color(0x18000000))
                 }
-                Divider(color = Color(0x18000000))
             }
         }
-        Spacer(Modifier.height(40.dp))
+        item { Spacer(Modifier.height(40.dp)) }
     }
 }
 
@@ -3815,6 +3834,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
     var reload by remember { mutableStateOf(0) }
     var openParty by remember { mutableStateOf<String?>(null) }
     var showAllParties by remember { mutableStateOf(false) }
+    var showAllEntries by remember { mutableStateOf(false) }
     val (entries, loadingEntries) = loadState(emptyList<LedgerEntry>(), reload) { withContext(Dispatchers.IO) { loadLedger(ctx) } }
     val (invoices, loadingInvoices) = loadState(emptyList<InvoiceRec>(), reload) { withContext(Dispatchers.IO) { loadInvoices(ctx) } }
     val accounts = partyAccounts(entries, invoices)
@@ -3959,7 +3979,15 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 TextButton(onClick = { filter = "" }) { Text("SHOW ALL") }
             }
         }
-        items(shown, key = { it.id }) {
+        if(filter.isBlank() && shown.size > 20) item {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("ENTRIES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                TextButton(onClick = { showAllEntries = !showAllEntries }) {
+                    Text(if(showAllEntries) "SHOW FEWER" else "SHOW ALL " + shown.size, fontSize = 9.sp)
+                }
+            }
+        }
+        items(if(showAllEntries || filter.isNotBlank()) shown else shown.take(20), key = { it.id }) {
             Row(Modifier.padding(8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(it.party, fontWeight=FontWeight.Bold)
