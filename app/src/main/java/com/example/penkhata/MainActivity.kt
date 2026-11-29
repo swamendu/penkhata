@@ -2573,26 +2573,26 @@ fun GstScreen() {
             Text("GST RETURNS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 18.sp) }
-                Text(monthLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                Text(monthLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 18.sp) }
             }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                 Text("GSTR-1 SUMMARY", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-                fun row(k: String, v: String, bold: Boolean = false, col: Color = Color(0xFF1A1A1A)) {
+                val row: @Composable (String, String, Boolean, Color) -> Unit = { k, v, bold, col ->
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                         Text(k, fontSize = if(bold) 11.sp else 10.sp, fontWeight = if(bold) FontWeight.Bold else FontWeight.Normal)
                         Text(v, fontSize = if(bold) 12.sp else 10.sp, fontWeight = if(bold) FontWeight.Bold else FontWeight.Normal, color = col)
                     }
                 }
-                row("B2B invoices", g.b2b.size.toString() + "  \u00b7  \u20b9" + inr(g.b2b.sumOf { it.taxable }))
-                row("B2C large (inter-state, over 2.5L)", g.b2cLarge.size.toString() + "  \u00b7  \u20b9" + inr(g.b2cLarge.sumOf { it.taxable }))
-                row("B2C small (summarised)", g.b2cSmall.size.toString() + "  \u00b7  \u20b9" + inr(g.b2cSmall.sumOf { it.taxable }))
+                row("B2B invoices", g.b2b.size.toString() + "  \u00b7  \u20b9" + inr(g.b2b.sumOf { it.taxable }), false, Color(0xFF1A1A1A))
+                row("B2C large (inter-state, over 2.5L)", g.b2cLarge.size.toString() + "  \u00b7  \u20b9" + inr(g.b2cLarge.sumOf { it.taxable }), false, Color(0xFF1A1A1A))
+                row("B2C small (summarised)", g.b2cSmall.size.toString() + "  \u00b7  \u20b9" + inr(g.b2cSmall.sumOf { it.taxable }), false, Color(0xFF1A1A1A))
                 Divider(Modifier.padding(vertical = 4.dp))
-                row("Taxable value", "\u20b9" + fmt(g.taxable))
-                row("CGST", "\u20b9" + fmt(g.cgst))
-                row("SGST", "\u20b9" + fmt(g.sgst))
-                row("IGST", "\u20b9" + fmt(g.igst))
-                row("Total", "\u20b9" + fmt(g.total), true)
+                row("Taxable value", "\u20b9" + fmt(g.taxable), false, Color(0xFF1A1A1A))
+                row("CGST", "\u20b9" + fmt(g.cgst), false, Color(0xFF1A1A1A))
+                row("SGST", "\u20b9" + fmt(g.sgst), false, Color(0xFF1A1A1A))
+                row("IGST", "\u20b9" + fmt(g.igst), false, Color(0xFF1A1A1A))
+                row("Total", "\u20b9" + fmt(g.total), true, Color(0xFF1A1A1A))
             }}
             if(g.count == 0) {
                 Text("No bills in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp))
