@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.43 · price list"
+const val APP_VERSION = "9.46 · gstr-1"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1173,6 +1173,7 @@ class MainActivity : FragmentActivity() {
         const val RC_CAMERA = 4207
         const val RC_IMPORT = 4208
         const val RC_PRICE_LIST = 4211
+        const val RC_GSTR1 = 4212
         const val RC_XLSX_REPORT = 4209
         const val RC_BILLS_XLSX = 4210
         val pickers = mutableMapOf<Int, (android.net.Uri?) -> Unit>()
@@ -1458,6 +1459,7 @@ fun MainAppScreen() {
         "margin" -> MarginScreen()
         "supplierpay" -> SupplierPayScreen()
         "pricelist" -> PriceListScreen()
+        "gst" -> GstScreen()
         else -> SettingsScreen(hasPin(prefs), onDataChanged = { dataVersion++ },
             onPinSave = { new -> storePin(prefs, new); hasPinState = hasPin(prefs) }, startTab = settingsStart)
             }}}
@@ -1483,6 +1485,7 @@ fun MainAppScreen() {
                     "margin" to "Margin",
                     "supplierpay" to "Supplier payments",
                     "pricelist" to "Price list",
+                    "gst" to "GST returns",
                     "settings" to "Settings"
                 ).forEach { (id, label) ->
                     Text(label, fontSize = 14.sp, modifier = Modifier.fillMaxWidth()
@@ -2540,6 +2543,147 @@ fun MarginScreen() {
         if(report.lines.isEmpty()) Text("No bills in " + monthLabel + ". Step back a month, or make a bill and this fills itself.", fontSize = 11.sp, color = Color.Gray,
             modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(40.dp))
+    }
+}
+
+// ---------------------------------------------------------------- gst returns screen
+@Composable
+fun GstScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var monthOffset by rememberSaveable { mutableStateOf(0) }
+    val monthStart = remember(monthOffset) {
+        Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0); add(Calendar.MONTH, monthOffset)
+        }.timeInMillis
+    }
+    val monthEnd = remember(monthOffset) {
+        Calendar.getInstance().apply {
+            timeInMillis = monthStart; add(Calendar.MONTH, 1)
+        }.timeInMillis
+    }
+    val monthLabel = remember(monthOffset) { SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date(monthStart)) }
+    val g by produceState(initialValue = Gstr1(), monthStart) {
+        value = withContext(Dispatchers.IO) { loadGstr1(ctx, monthStart, monthEnd) }
+    }
+
+    LazyColumn(Modifier.padding(14.dp)) {
+        item {
+            Text("GST RETURNS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 18.sp) }
+                Text(monthLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 18.sp) }
+            }
+            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                Text("GSTR-1 SUMMARY", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                val row: @Composable (String, String, Boolean, Color) -> Unit = { k, v, bold, col ->
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                        Text(k, fontSize = if(bold) 11.sp else 10.sp, fontWeight = if(bold) FontWeight.Bold else FontWeight.Normal)
+                        Text(v, fontSize = if(bold) 12.sp else 10.sp, fontWeight = if(bold) FontWeight.Bold else FontWeight.Normal, color = col)
+                    }
+                }
+                row("B2B invoices", g.b2b.size.toString() + "  \u00b7  \u20b9" + inr(g.b2b.sumOf { it.taxable }), false, Color(0xFF1A1A1A))
+                row("B2C large (inter-state, over 2.5L)", g.b2cLarge.size.toString() + "  \u00b7  \u20b9" + inr(g.b2cLarge.sumOf { it.taxable }), false, Color(0xFF1A1A1A))
+                row("B2C small (summarised)", g.b2cSmall.size.toString() + "  \u00b7  \u20b9" + inr(g.b2cSmall.sumOf { it.taxable }), false, Color(0xFF1A1A1A))
+                Divider(Modifier.padding(vertical = 4.dp))
+                row("Taxable value", "\u20b9" + fmt(g.taxable), false, Color(0xFF1A1A1A))
+                row("CGST", "\u20b9" + fmt(g.cgst), false, Color(0xFF1A1A1A))
+                row("SGST", "\u20b9" + fmt(g.sgst), false, Color(0xFF1A1A1A))
+                row("IGST", "\u20b9" + fmt(g.igst), false, Color(0xFF1A1A1A))
+                row("Total", "\u20b9" + fmt(g.total), true, Color(0xFF1A1A1A))
+            }}
+            if(g.count == 0) {
+                Text("No bills in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp))
+                Text("Step back a month, or make a bill and this fills itself.", fontSize = 9.sp, color = Color.Gray)
+            }
+            if(g.cancelled > 0) {
+                Text("\u26a0 " + g.cancelled + " cancelled bill(s) are left out of this return.",
+                    fontSize = 9.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 6.dp))
+                Text("A bill already filed needs a credit note, not a cancellation. That is not built yet - tell your CA.",
+                    fontSize = 8.sp, color = Color.Gray)
+            }
+        }
+
+        if(g.b2b.isNotEmpty()) item {
+            Spacer(Modifier.height(10.dp))
+            Text("B2B - WITH THE BUYER'S GSTIN", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            Text("GSTIN \u00b7 invoice \u00b7 date \u00b7 place of supply \u00b7 taxable \u00b7 tax", fontSize = 8.sp, color = Color.Gray)
+        }
+        items(g.b2b.take(80)) { b ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) {
+                    Text(b.gstin, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(b.inv + "  \u00b7  " + b.day + "  \u00b7  POS " + b.state.ifBlank { "-" }, fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("\u20b9" + inr(b.taxable), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("tax " + inr(b.cgst + b.sgst + b.igst), fontSize = 8.sp, color = Color.Gray)
+                }
+            }
+            Divider(color = Color(0x10000000))
+        }
+
+        if(g.hsn.isNotEmpty()) item {
+            Spacer(Modifier.height(10.dp))
+            Text("HSN SUMMARY (TABLE 12)", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            Text("HSN \u00b7 quantity \u00b7 taxable \u00b7 tax", fontSize = 8.sp, color = Color.Gray)
+        }
+        items(g.hsn.take(40)) { (code, taxable, tax) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
+                Text(code, fontSize = 9.sp)
+                Text(inr(taxable) + "  \u00b7  tax " + inr(tax), fontSize = 9.sp, color = Color.Gray)
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = {
+                val intent = createDocIntent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "GSTR1_" + SimpleDateFormat("MMM_yyyy", Locale.ENGLISH).format(Date(monthStart)) + ".xlsx")
+                launchPicker(ctx, intent, MainActivity.RC_GSTR1) { uri ->
+                    if(uri == null) return@launchPicker
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            try {
+                                val data = mutableListOf<List<Any>>()
+                                data.add(listOf("GSTR-1", monthLabel))
+                                data.add(emptyList())
+                                data.add(listOf("Section", "Count", "Taxable", "CGST", "SGST", "IGST"))
+                                fun sec(name: String, l: List<Gstr1Bill>) = data.add(listOf(name, l.size,
+                                    Math.round(l.sumOf { it.taxable } * 100.0) / 100.0,
+                                    Math.round(l.sumOf { it.cgst } * 100.0) / 100.0,
+                                    Math.round(l.sumOf { it.sgst } * 100.0) / 100.0,
+                                    Math.round(l.sumOf { it.igst } * 100.0) / 100.0))
+                                sec("B2B", g.b2b); sec("B2C large", g.b2cLarge); sec("B2C small", g.b2cSmall)
+                                data.add(listOf("TOTAL", g.count, Math.round(g.taxable * 100.0) / 100.0,
+                                    Math.round(g.cgst * 100.0) / 100.0, Math.round(g.sgst * 100.0) / 100.0,
+                                    Math.round(g.igst * 100.0) / 100.0))
+                                data.add(emptyList())
+                                data.add(listOf("B2B detail"))
+                                data.add(listOf("GSTIN", "Invoice", "Date", "Place of supply", "Taxable", "CGST", "SGST", "IGST", "Total"))
+                                g.b2b.forEach { b -> data.add(listOf(b.gstin, b.inv, b.day, b.state,
+                                    Math.round(b.taxable * 100.0) / 100.0, Math.round(b.cgst * 100.0) / 100.0,
+                                    Math.round(b.sgst * 100.0) / 100.0, Math.round(b.igst * 100.0) / 100.0,
+                                    Math.round(b.total * 100.0) / 100.0)) }
+                                data.add(emptyList())
+                                data.add(listOf("HSN summary"))
+                                data.add(listOf("HSN", "Taxable", "Tax"))
+                                g.hsn.forEach { (code, tx, tax) -> data.add(listOf(code,
+                                    Math.round(tx * 100.0) / 100.0, Math.round(tax * 100.0) / 100.0)) }
+                                ctx.contentResolver.openOutputStream(uri)?.use { it.write(xlsxBytes(data, "GSTR-1")) }
+                                true
+                            } catch(e: Exception) { false }
+                        }
+                        Toast.makeText(ctx, if(ok) "GSTR-1 exported" else "Could not write the file", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("EXPORT GSTR-1") }
+            Text("Give this to your CA. It is the working, not the portal upload file.",
+                fontSize = 8.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(40.dp))
+        }
     }
 }
 
@@ -7606,6 +7750,65 @@ fun loadSkuPrices(ctx: Context): List<Pair<String, DoubleArray>> {
         }
     } catch(e: Exception) { }
     return out
+}
+
+// ---------------------------------------------------------------- GST returns
+// GSTR-1 is not a report about the shop, it is a return about the tax. The shapes matter more than
+// the totals: B2B invoice-wise, B2C split by size and by rate, and an HSN summary.
+data class Gstr1Bill(val inv: String, val day: String, val buyer: String, val gstin: String, val state: String,
+                     val taxable: Double, val cgst: Double, val sgst: Double, val igst: Double, val total: Double,
+                     val interState: Boolean)
+
+data class Gstr1(val b2b: List<Gstr1Bill> = emptyList(), val b2cLarge: List<Gstr1Bill> = emptyList(),
+                 val b2cSmall: List<Gstr1Bill> = emptyList(), val cancelled: Int = 0,
+                 val hsn: List<Triple<String, Double, Double>> = emptyList()) {
+    val taxable: Double get() = b2b.sumOf { it.taxable } + b2cLarge.sumOf { it.taxable } + b2cSmall.sumOf { it.taxable }
+    val cgst: Double get() = b2b.sumOf { it.cgst } + b2cLarge.sumOf { it.cgst } + b2cSmall.sumOf { it.cgst }
+    val sgst: Double get() = b2b.sumOf { it.sgst } + b2cLarge.sumOf { it.sgst } + b2cSmall.sumOf { it.sgst }
+    val igst: Double get() = b2b.sumOf { it.igst } + b2cLarge.sumOf { it.igst } + b2cSmall.sumOf { it.igst }
+    val total: Double get() = taxable + cgst + sgst + igst
+    val count: Int get() = b2b.size + b2cLarge.size + b2cSmall.size
+}
+
+// 2.5 lakh is the line the government draws between a B2C invoice that is listed and one that is
+// only summarised - and it only applies to inter-state supply.
+const val B2C_LARGE_LIMIT = 250000.0
+
+fun loadGstr1(ctx: Context, fromMs: Long, toMs: Long): Gstr1 {
+    val b2b = mutableListOf<Gstr1Bill>(); val large = mutableListOf<Gstr1Bill>(); val small = mutableListOf<Gstr1Bill>()
+    val hsn = HashMap<String, DoubleArray>()
+    var cancelled = 0
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT IFNULL(inv,''), IFNULL(date,''), IFNULL(buyer,''), IFNULL(bgst,''), IFNULL(bstate,''), " +
+            "IFNULL(taxable,0), IFNULL(cgst,0), IFNULL(sgst,0), IFNULL(igst,0), IFNULL(total,0), IFNULL(interState,0), " +
+            "IFNULL(cancelled,0), IFNULL(lines,'') FROM bills WHERE ms >= ? AND ms < ? AND IFNULL(quote,0) = 0 ORDER BY ms",
+            arrayOf(fromMs.toString(), toMs.toString())).use { c ->
+            while(c.moveToNext()) {
+                if(c.getInt(11) != 0) { cancelled++; continue }
+                val b = Gstr1Bill(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "",
+                    c.getString(3) ?: "", c.getString(4) ?: "", c.getDouble(5), c.getDouble(6), c.getDouble(7),
+                    c.getDouble(8), c.getDouble(9), c.getInt(10) != 0)
+                when {
+                    b.gstin.isNotBlank() -> b2b.add(b)
+                    b.interState && b.total > B2C_LARGE_LIMIT -> large.add(b)
+                    else -> small.add(b)
+                }
+                // table 12: HSN-wise quantity, taxable value and tax
+                val arr = try { org.json.JSONArray(c.getString(12) ?: "[]") } catch(e: Exception) { org.json.JSONArray() }
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val code = o.optString("hsn").ifBlank { "0000" }
+                    val row = hsn.getOrPut(code) { DoubleArray(3) }
+                    row[0] += o.optDouble("qty", 0.0)
+                    row[1] += o.optDouble("taxable", 0.0)
+                    row[2] += o.optDouble("tax", 0.0)
+                }
+            }
+        }
+    } catch(e: Exception) { }
+    return Gstr1(b2b, large, small, cancelled,
+        hsn.toList().sortedByDescending { it.second[1] }.map { Triple(it.first, it.second[1], it.second[2]) })
 }
 
 // ---------------------------------------------------------------- sales report
