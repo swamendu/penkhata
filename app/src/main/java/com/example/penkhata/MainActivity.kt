@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.46 · gstr-1"
+const val APP_VERSION = "9.47 · off-phone copy"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3638,6 +3638,7 @@ fun InvoiceScreen(isQuote: Boolean) {
     val focusManager = LocalFocusManager.current
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("penkhata_data", android.content.Context.MODE_PRIVATE) }
+    var offReload by remember { mutableStateOf(0) }
     val sellerState = prefs.getString("sState", "21") ?: "21"
     var invNo by rememberSaveable { mutableStateOf(nextInvoiceNo(ctx, prefs)) }
     var date by rememberSaveable { mutableStateOf(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())) }
@@ -3737,6 +3738,36 @@ fun InvoiceScreen(isQuote: Boolean) {
         cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, bState,
         discountDivisor(prefs), financedAmt) else calcBase
 
+        // once a week, a quiet line: the copies on this phone do not survive losing it
+        if(!isQuote && offDeviceDue(ctx)) {
+            val days = offDeviceDaysAgo(ctx)
+            Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Column(Modifier.padding(10.dp)) {
+                Text("\u26a0 Keep a copy off this phone", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB26A00))
+                Text(if(days < 0) "You have never saved a backup anywhere but this phone. If it is lost, the shop's book goes with it."
+                     else "The last copy that left this phone was " + days + " days ago.",
+                    fontSize = 9.sp, color = Color.Gray)
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.End) {
+                    TextButton(onClick = { snoozeOffDevice(ctx); offReload++ }) { Text("LATER", fontSize = 9.sp) }
+                    TextButton(onClick = {
+                        val name = "penkhata-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date())
+                        launchPicker(ctx, createDocIntent("application/zip", "$name.zip"), MainActivity.RC_BACKUP) { uri ->
+                            if(uri == null) return@launchPicker
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    try { ctx.contentResolver.openOutputStream(uri)?.use { it.write(backupPayload(ctx)) }; true }
+                                    catch(e: Exception) { false }
+                                }
+                                if(ok) {
+                                    prefs.edit().putLong("lastOffDeviceMs", System.currentTimeMillis()).apply()
+                                    Toast.makeText(ctx, "Saved - that copy survives a lost phone", Toast.LENGTH_LONG).show()
+                                } else Toast.makeText(ctx, "Could not write the file", Toast.LENGTH_LONG).show()
+                                offReload++
+                            }
+                        }
+                    }) { Text("SAVE TO DRIVE", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                }
+            }}
+        }
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text(if(isQuote) "QUOTATION" else "TAX INVOICE", fontSize = 24.sp, fontWeight = FontWeight.Bold, color=Color.Blue)
@@ -6469,6 +6500,11 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
                 ctx.contentResolver.openOutputStream(uri)?.use { it.write(payload) }
                 Toast.makeText(ctx, "Backup saved", Toast.LENGTH_LONG).show()
             }
+            // this copy left the phone, which is the only kind that survives losing it
+            try {
+                ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE).edit()
+                    .putLong("lastOffDeviceMs", System.currentTimeMillis()).apply()
+            } catch(e: Exception) { }
         } catch(e: Exception) {
             Toast.makeText(ctx, "Backup failed: " + (e.message ?: "unknown error"), Toast.LENGTH_LONG).show()
         }
@@ -7153,6 +7189,33 @@ fun autoBackupInfo(ctx: Context): Pair<Long, Int> {
     val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
     val last = prefLong(prefs, "lastAutoBackupMs", 0L)
     return last to autoBackupFiles(ctx).size
+}
+
+// ---------------------------------------------------------------- off-device reminder
+// A backup on the same phone protects against a bad restore, not against a lost phone. This asks,
+// once a week, for one copy that leaves the device.
+fun offDeviceDue(ctx: Context): Boolean {
+    val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
+    val last = prefLong(prefs, "lastOffDeviceMs", 0L)
+    val snoozed = prefLong(prefs, "offDeviceSnoozedMs", 0L)
+    val now = System.currentTimeMillis()
+    val week = 7L * 24L * 3600L * 1000L
+    if(now - snoozed < week) return false
+    return last == 0L || now - last > week
+}
+
+fun offDeviceDaysAgo(ctx: Context): Int {
+    val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
+    val last = prefLong(prefs, "lastOffDeviceMs", 0L)
+    if(last == 0L) return -1
+    return ((System.currentTimeMillis() - last) / 86400000L).toInt()
+}
+
+fun snoozeOffDevice(ctx: Context) {
+    try {
+        ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE).edit()
+            .putLong("offDeviceSnoozedMs", System.currentTimeMillis()).apply()
+    } catch(e: Exception) { }
 }
 
 // ---------------------------------------------------------------- backup tables
