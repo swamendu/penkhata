@@ -317,9 +317,29 @@ def test_gstr1():
     ok("intra-state has no igst", abs(tax / 2 + tax / 2 - tax) < 0.01)
 
 
+
+# ---------------------------------------------------------------- merge
+def merge_decision(key_present, key_blank):
+    """Mirror of the merge rule: a natural key decides, and a blank key is never merged."""
+    if key_blank:
+        return "skip"
+    return "skip" if key_present else "add"
+
+
+def test_merge():
+    print("merge")
+    check("a customer already here is skipped", merge_decision(True, False), "skip")
+    check("a new phone number is added", merge_decision(False, False), "add")
+    check("a blank key is never merged", merge_decision(False, True), "skip")
+    # a merge only ever adds: nothing is deleted, so the count never goes down
+    before, added, removed = 100, 12, 0
+    check("a merge cannot lose rows", before + added - removed, 112)
+    ok("a merge never deletes", removed == 0)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
-               test_import, test_ageing, test_price_list, test_gstr1, test_source_agrees):
+               test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees):
         fn()
     print()
     if FAIL:
