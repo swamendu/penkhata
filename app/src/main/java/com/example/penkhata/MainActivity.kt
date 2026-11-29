@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.41 · margin links"
+const val APP_VERSION = "9.42 · model code"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -528,7 +528,8 @@ data class Grn(val id: Long, val no: String, val distributor: String, val brand:
 data class GrnLine(val sku: String, val model: String, val variant: String, val category: String, val hsn: String,
                    val gstRate: Double, val units: Int, val price: Double, val identType: String)
 data class SkuInfo(val sku: String, val brand: String, val category: String, val model: String, val variant: String,
-                   val hsn: String, val gstRate: Double, val mrp: Double, val identType: String)
+                   val hsn: String, val gstRate: Double, val mrp: Double, val identType: String,
+                   val modelCode: String = "")
 data class StockUnit(val id: Long, val grnId: Long, val sku: String, val serial1: String, val serial2: String,
                      val cost: Double, val dateIn: String, val status: String)
 
@@ -624,17 +625,19 @@ fun migrateModels(ctx: Context) {
 fun loadSkus(ctx: Context): List<SkuInfo> {
     val out = mutableListOf<SkuInfo>()
     try {
-        db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType FROM skus ORDER BY model, variant", null).use { c ->
+        db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'') FROM skus ORDER BY model, variant", null).use { c ->
             while(c.moveToNext()) out.add(SkuInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "",
-                c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL"))
+                c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL",
+                c.getString(9) ?: ""))
         }
     } catch(e: Exception) { }
     return out
 }
 fun findSku(ctx: Context, sku: String): SkuInfo? = try {
-    db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType FROM skus WHERE sku=?", arrayOf(sku.trim())).use { c ->
+    db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'') FROM skus WHERE sku=?", arrayOf(sku.trim())).use { c ->
         if(c.moveToFirst()) SkuInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "",
-            c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL") else null
+            c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL",
+            c.getString(9) ?: "") else null
     }
 } catch(e: Exception) { null }
 fun saveSku(ctx: Context, k: SkuInfo): String? {
@@ -642,6 +645,7 @@ fun saveSku(ctx: Context, k: SkuInfo): String? {
     cv.put("sku", k.sku); cv.put("brand", k.brand); cv.put("category", k.category); cv.put("model", k.model)
     cv.put("variant", k.variant); cv.put("hsn", k.hsn); cv.put("gstRate", k.gstRate); cv.put("mrp", k.mrp)
     cv.put("identType", k.identType)
+    cv.put("modelCode", k.modelCode.trim().uppercase())
     return try {
         // every SKU hangs under a model, created the first time that model is seen
         cv.put("modelId", saveModel(ctx, Model(0, k.brand, k.category, k.model)))
@@ -4477,6 +4481,7 @@ fun StockMasterScreen(onDone: () -> Unit) {
     var matrixQ by remember { mutableStateOf("") }
     var newModelVariant by rememberSaveable { mutableStateOf("") }
     var newModelSku by rememberSaveable { mutableStateOf("") }
+    var newModelCode by rememberSaveable { mutableStateOf("") }
     var newModelMrp by rememberSaveable { mutableStateOf("") }
     var newModelGst by rememberSaveable { mutableStateOf("18") }
     var newModelHsn by rememberSaveable { mutableStateOf("") }
@@ -4686,6 +4691,10 @@ fun StockMasterScreen(onDone: () -> Unit) {
                         else loadSkus(ctx).filter { it.model.equals(newModelName.trim(), true) }.map { it.variant }
                             .filter { it.isNotBlank() }.distinct().sorted(),
                         { newModelVariant = it }, Modifier.fillMaxWidth(), allowNew = true)
+                    OutlinedTextField(newModelCode, { newModelCode = it.uppercase() },
+                        label = { Text("Brand model code (optional)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Text("From the scheme letter or the price list, e.g. A576BG. When it is filled, a scheme or a price list matches this product exactly instead of by name.",
+                        fontSize = 8.sp, color = Color.Gray)
                     AutoSuggestField("SKU from the box, e.g. A235B 8/128", newModelSku, { newModelSku = it },
                         if(newModelName.isBlank()) emptyList()
                         else loadSkus(ctx).filter { it.model.equals(newModelName.trim(), true) &&
@@ -4713,12 +4722,12 @@ fun StockMasterScreen(onDone: () -> Unit) {
                                 saveModel(ctx, Model(0, newModelBrand, newModelCat, newModelName.trim()))
                                 saveSku(ctx, SkuInfo(newModelSku.trim(), newModelBrand, newModelCat, newModelName.trim(),
                                     newModelVariant.trim(), newModelHsn.trim(), newModelGst.toDoubleOrNull() ?: 18.0,
-                                    newModelMrp.toDoubleOrNull() ?: 0.0, identTypeFor(newModelCat)))
+                                    newModelMrp.toDoubleOrNull() ?: 0.0, identTypeFor(newModelCat), newModelCode.trim().uppercase()))
                             }
                             Toast.makeText(ctx, err ?: "Product saved: " + newModelName.trim() +
                                 (if(newModelVariant.isBlank()) "" else " " + newModelVariant.trim()), Toast.LENGTH_LONG).show()
                             if(err == null) {
-                                newModelName = ""; newModelVariant = ""; newModelSku = ""; newModelMrp = ""
+                                newModelName = ""; newModelVariant = ""; newModelSku = ""; newModelMrp = ""; newModelCode = ""
                                 showAddProduct = false; reload++
                             }
                         }
@@ -7354,7 +7363,7 @@ fun schemeProgress(rows: List<SaleRow>, s: Scheme): SchemeProgress {
         var earned = 0.0; var units = 0.0
         for(r in inPeriod) {
             val hit = s.models.firstOrNull { m -> m.modelCode.isNotBlank() &&
-                (r.model + " " + r.variant + " " + r.inv).contains(m.modelCode, true) }
+                (r.model + " " + r.variant + " " + r.inv + " " + r.skuCode).contains(m.modelCode, true) }
                 ?: s.models.firstOrNull { m -> m.modelName.isNotBlank() && (r.model + " " + r.variant).contains(m.modelName, true) }
             if(hit != null) { units += r.qty; earned += r.qty * hit.perUnit }
         }
@@ -7390,7 +7399,7 @@ fun schemeProgress(rows: List<SaleRow>, s: Scheme): SchemeProgress {
 // model, price band and day exactly like the register the shop already uses.
 data class SaleRow(val ms: Long, val day: String, val inv: String, val brand: String, val model: String,
                    val variant: String, val cls: String, val qty: Double, val unitPrice: Double,
-                   val serial: String = "") {
+                   val serial: String = "", val skuCode: String = "") {
     val amount: Double get() = qty * unitPrice
 }
 
@@ -7424,7 +7433,7 @@ fun loadSalesRows(ctx: Context, fromMs: Long, toMs: Long): List<SaleRow> {
                     val cls = o.optString("cls")
                     val (model, variant) = splitModelVariant(desc)
                     out.add(SaleRow(ms, day, inv, brand.uppercase(Locale.ENGLISH), model, variant, cls, qty, rate,
-                        o.optString("serial")))
+                        o.optString("serial"), o.optString("skuCode")))
                 }
             }
         }
@@ -8233,7 +8242,7 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             "branch" to "TEXT DEFAULT ''", "series" to "TEXT DEFAULT ''",
             "salesman" to "TEXT DEFAULT ''", "deliveryDate" to "TEXT DEFAULT ''"))
         healColumns(db, "stock", listOf("brand" to "TEXT DEFAULT ''", "cls" to "TEXT DEFAULT ''", "variant" to "TEXT DEFAULT ''"))
-        healColumns(db, "skus", listOf("modelId" to "INTEGER DEFAULT 0"))
+        healColumns(db, "skus", listOf("modelId" to "INTEGER DEFAULT 0", "modelCode" to "TEXT DEFAULT ''"))
         healColumns(db, "grn", listOf("reversal" to "TEXT DEFAULT ''", "reversedAt" to "INTEGER DEFAULT 0"))
         try {
             safeExec(db, """CREATE TABLE IF NOT EXISTS stock_adjust(id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER,

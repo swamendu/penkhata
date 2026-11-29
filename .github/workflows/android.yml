@@ -42,9 +42,10 @@ jobs:
         KEYSTORE_SET: ${{ secrets.KEYSTORE_BASE64 != '' }}
       run: |
         if [ "$KEYSTORE_SET" = "true" ]; then
-          echo "Signing: your release keystore"
+          echo "Signing: your release keystore, from repository secrets"
         else
-          echo "Signing: debug key (add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD to enable release signing)"
+          echo "Signing: the cached PenKhata key, so updates install over your data"
+          echo "To use your own, add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD as secrets."
         fi
     - name: Build release APK
       env:
