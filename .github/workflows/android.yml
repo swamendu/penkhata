@@ -12,6 +12,22 @@ jobs:
     - name: Setup Gradle (Force 8.5)
       uses: gradle/actions/setup-gradle@v3
       with: { gradle-version: '8.5' }
+    # One signing key, kept between runs. Without this every build is a new app identity, so
+    # installing an update needs an uninstall - which wipes the data the build was testing.
+    - name: Restore the signing key
+      id: keystore
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/penkhata.jks
+        key: penkhata-keystore-v1
+    - name: Create the signing key on the first run
+      if: ${{ steps.keystore.outputs.cache-hit != 'true' }}
+      run: |
+        keytool -genkeypair -v -keystore "$RUNNER_TEMP/penkhata.jks" \
+          -alias penkhata -keyalg RSA -keysize 2048 -validity 10000 \
+          -storepass penkhata2026 -keypass penkhata2026 \
+          -dname "CN=PenKhata, OU=Mobile Mania, O=PenKhata, L=Cuttack, S=Odisha, C=IN"
+        echo "Signing key created. It is cached, so the next build keeps the same identity."
     - name: Decode keystore
       if: ${{ env.KEYSTORE_BASE64 != '' }}
       env: { KEYSTORE_BASE64: '${{ secrets.KEYSTORE_BASE64 }}' }
@@ -29,10 +45,10 @@ jobs:
         fi
     - name: Build release APK
       env:
-        KEYSTORE_PATH: ${{ secrets.KEYSTORE_BASE64 != '' && format('{0}/release.jks', runner.temp) || '' }}
-        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        KEYSTORE_PATH: ${{ secrets.KEYSTORE_BASE64 != '' && format('{0}/release.jks', runner.temp) || format('{0}/penkhata.jks', runner.temp) }}
+        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD != '' && secrets.KEYSTORE_PASSWORD || 'penkhata2026' }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS != '' && secrets.KEY_ALIAS || 'penkhata' }}
+        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD != '' && secrets.KEY_PASSWORD || 'penkhata2026' }}
       run: gradle assembleRelease --no-daemon
     - name: Upload debug APK
       uses: actions/upload-artifact@v4
