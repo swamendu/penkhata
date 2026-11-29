@@ -6367,18 +6367,6 @@ Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Ba
                     launchPicker(ctx, createDocIntent("application/zip", "$name.zip"), MainActivity.RC_BACKUP) { uri -> writeBackup(uri, false) }
                 else
                     launchPicker(ctx, createDocIntent("application/octet-stream", "$name.pkh"), MainActivity.RC_BACKUP_ENC) { uri -> writeBackup(uri, true) }
-            // the copy the app makes by itself, so the dealer knows one exists
-            val (lastAuto, autoCount) = remember { autoBackupInfo(ctx) }
-            Card(Modifier.fillMaxWidth().padding(bottom = 6.dp)) { Column(Modifier.padding(10.dp)) {
-                Text("Automatic backup", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(if(lastAuto > 0)
-                        "Last: " + SimpleDateFormat("dd-MMM-yyyy HH:mm", Locale.ENGLISH).format(Date(lastAuto)) +
-                        "  \u00b7  " + autoCount + " copy(s) kept"
-                     else "Not yet. One is written the next time the app opens.",
-                    fontSize = 9.sp, color = if(lastAuto > 0) Color(0xFF2E7D32) else Color(0xFFB26A00))
-                Text("Written to this phone, once a day, keeping the last seven. Copy one to Google Drive now and then.",
-                    fontSize = 8.sp, color = Color.Gray)
-            }}
             }, modifier=Modifier.fillMaxWidth()){ Text("BACKUP DATA") }; Spacer(Modifier.height(6.dp)); Button(onClick={ pickerInFlight = true; launchPicker(ctx, openDocIntent("application/json","application/zip","text/plain","application/octet-stream"), MainActivity.RC_RESTORE) { uri -> doRestore(uri) } }, modifier=Modifier.fillMaxWidth()){ Text("RESTORE DATA") } }}; Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Reset", fontWeight=FontWeight.Bold); Text("Master reset clears bills, PDFs, customers, stock, ledger and expenses but keeps every setting on this screen. Total reset clears those as well and starts the app empty.", fontSize=10.sp); Spacer(Modifier.height(8.dp)); Button(onClick={ confirmMaster = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFEF6C00))){ Text("MASTER RESET (KEEP SETTINGS)") }; Spacer(Modifier.height(6.dp)); Button(onClick={ confirmAll = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFC62828))){ Text("TOTAL RESET (EVERYTHING)") } }};
             }
 Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
@@ -6837,41 +6825,26 @@ fun savePriceDrop(ctx: Context, d: PriceDrop): Long {
 }
 
 // ---------------------------------------------------------------- automatic backup
-// A shop should not have to remember. Once a day the app writes its own copy beside itself, keeps
-// the last seven, and says nothing unless something goes wrong.
-fun autoBackupDir(ctx: Context): File? {
-    val base = ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: return null
-    val dir = File(base, "auto-backup")
-    if(!dir.exists()) dir.mkdirs()
-    return dir
-}
-
+// One system, not two: autoBackup() already writes a copy beside the app before anything
+// destructive. This just decides when a quiet daily copy is due, so a shop that never presses
+// BACKUP still has one from today.
 fun autoBackupIfDue(ctx: Context): String? {
     return try {
         val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
         val last = prefLong(prefs, "lastAutoBackupMs", 0L)
         val now = System.currentTimeMillis()
-        // twenty hours, not twenty-four: a shop that opens early still gets its copy
+        // twenty hours, not twenty-four: a shop that opens early still gets its copy that morning
         if(now - last < 20L * 3600L * 1000L) return null
-        val dir = autoBackupDir(ctx) ?: return null
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date(now))
-        val target = File(dir, "penkhata-auto-" + stamp + ".zip")
-        val bytes = backupPayload(ctx)
-        if(bytes.isEmpty()) return "Automatic backup skipped: nothing to write"
-        FileOutputStream(target).use { it.write(bytes) }
-        // keep the seven newest, delete the rest
-        val all = dir.listFiles { f -> f.name.endsWith(".zip") }?.sortedByDescending { it.name } ?: listOf()
-        all.drop(7).forEach { runCatching { it.delete() } }
+        val f = autoBackup(ctx) ?: return "Automatic backup failed: could not write the file"
         prefs.edit().putLong("lastAutoBackupMs", now).apply()
-        "Automatic backup: " + target.name
+        "Automatic backup: " + f.name
     } catch(e: Exception) { "Automatic backup failed: " + (e.message ?: "unknown") }
 }
 
 fun autoBackupInfo(ctx: Context): Pair<Long, Int> {
     val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
     val last = prefLong(prefs, "lastAutoBackupMs", 0L)
-    val n = autoBackupDir(ctx)?.listFiles { f -> f.name.endsWith(".zip") }?.size ?: 0
-    return last to n
+    return last to autoBackupFiles(ctx).size
 }
 
 // ---------------------------------------------------------------- backup tables
@@ -8569,7 +8542,11 @@ fun autoBackup(ctx: Context): File? {
         val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "auto-backups").apply { mkdirs() }
         val f = File(dir, "auto-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date()) + ".zip")
         FileOutputStream(f).use { backupZip(ctx, it) }
-        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.delete() }
+        try {
+            ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE).edit()
+                .putLong("lastAutoBackupMs", System.currentTimeMillis()).apply()
+        } catch(e: Exception) { }
         f
     } catch(e: Exception) { null }
 }
