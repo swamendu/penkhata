@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.37 · matrix tap"
+const val APP_VERSION = "9.38 · auto backup"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -279,6 +279,10 @@ fun launchWhenReady(owner: androidx.lifecycle.LifecycleOwner, action: () -> Unit
 fun prefBool(prefs: android.content.SharedPreferences, key: String, def: Boolean): Boolean =
     try { prefs.getBoolean(key, def) } catch(e: ClassCastException) {
         prefs.getString(key, null)?.equals("true", true) ?: def
+    }
+fun prefLong(prefs: android.content.SharedPreferences, key: String, def: Long): Long =
+    try { prefs.getLong(key, def) } catch(e: Exception) {
+        try { prefs.getString(key, null)?.toLongOrNull() ?: def } catch(e2: Exception) { def }
     }
 fun prefInt(prefs: android.content.SharedPreferences, key: String, def: Int): Int =
     try { prefs.getInt(key, def) } catch(e: ClassCastException) {
@@ -1320,6 +1324,11 @@ fun MainAppScreen() {
             prefs.edit().putBoolean("customersRebuilt", true).apply()
             if(n > 0) Toast.makeText(ctx, "Customers rebuilt from your bills: " + countRows(ctx, "customers"), Toast.LENGTH_LONG).show()
         }
+    }
+    // once a day, quietly, so a lost phone is not a lost shop
+    LaunchedEffect(Unit) {
+        val msg = withContext(Dispatchers.IO) { autoBackupIfDue(ctx) }
+        if(msg != null && msg.startsWith("Automatic backup failed")) android.widget.Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
     }
     // one pass that turns "GALAXY A56 5G 12/256" into model + variant
     LaunchedEffect(Unit) {
@@ -6815,6 +6824,29 @@ fun savePriceDrop(ctx: Context, d: PriceDrop): Long {
     } catch(e: Exception) { -1L }
 }
 
+// ---------------------------------------------------------------- automatic backup
+// One system, not two: autoBackup() already writes a copy beside the app before anything
+// destructive. This just decides when a quiet daily copy is due, so a shop that never presses
+// BACKUP still has one from today.
+fun autoBackupIfDue(ctx: Context): String? {
+    return try {
+        val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
+        val last = prefLong(prefs, "lastAutoBackupMs", 0L)
+        val now = System.currentTimeMillis()
+        // twenty hours, not twenty-four: a shop that opens early still gets its copy that morning
+        if(now - last < 20L * 3600L * 1000L) return null
+        val f = autoBackup(ctx) ?: return "Automatic backup failed: could not write the file"
+        prefs.edit().putLong("lastAutoBackupMs", now).apply()
+        "Automatic backup: " + f.name
+    } catch(e: Exception) { "Automatic backup failed: " + (e.message ?: "unknown") }
+}
+
+fun autoBackupInfo(ctx: Context): Pair<Long, Int> {
+    val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
+    val last = prefLong(prefs, "lastAutoBackupMs", 0L)
+    return last to autoBackupFiles(ctx).size
+}
+
 // ---------------------------------------------------------------- backup tables
 // The tables a restore must carry. Everything a shop cannot re-enter by hand: what it received,
 // what it owes, what it lent, what it is owed, and which schemes it is chasing.
@@ -8510,7 +8542,11 @@ fun autoBackup(ctx: Context): File? {
         val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "auto-backups").apply { mkdirs() }
         val f = File(dir, "auto-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date()) + ".zip")
         FileOutputStream(f).use { backupZip(ctx, it) }
-        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.delete() }
+        try {
+            ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE).edit()
+                .putLong("lastAutoBackupMs", System.currentTimeMillis()).apply()
+        } catch(e: Exception) { }
         f
     } catch(e: Exception) { null }
 }
