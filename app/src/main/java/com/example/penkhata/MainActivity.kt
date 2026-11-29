@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.35 · full backup"
+const val APP_VERSION = "9.36 · ledger tabs"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3835,6 +3835,8 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
     var openParty by remember { mutableStateOf<String?>(null) }
     var showAllParties by remember { mutableStateOf(false) }
     var showAllEntries by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf("accounts") }
+    var page by rememberSaveable { mutableStateOf(0) }
     val (entries, loadingEntries) = loadState(emptyList<LedgerEntry>(), reload) { withContext(Dispatchers.IO) { loadLedger(ctx) } }
     val (invoices, loadingInvoices) = loadState(emptyList<InvoiceRec>(), reload) { withContext(Dispatchers.IO) { loadInvoices(ctx) } }
     val accounts = partyAccounts(entries, invoices)
@@ -3901,8 +3903,18 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }
             Text("Manual khata plus unpaid balances on bills", fontSize = 10.sp)
         }}
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+            listOf("accounts" to "Accounts", "matrix" to "Matrix", "daybook" to "Day book").forEach { (id, label) ->
+                val on = tab == id
+                OutlinedButton(onClick = { tab = id; page = 0 }, modifier = Modifier.weight(1f).padding(end = 4.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
+                    Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                }
+            }
         }
-        item {
+        }
+        if(tab == "accounts") item {
             // who has owed longest, before who owes most
             val nowMs = System.currentTimeMillis()
             val dues = invoices.filter { it.balance > 0.5 }
@@ -3923,7 +3935,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 }
             }}
         }
-        if(accounts.isNotEmpty()) item {
+        if(tab == "accounts" && accounts.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text("PARTIES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 TextButton(onClick = { showAllParties = !showAllParties }) {
@@ -3932,7 +3944,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }
             Divider()
         }
-        if(accounts.isNotEmpty()) items(if(showAllParties) accounts else accounts.take(20), key = { it.party }) { acc ->
+        if(tab == "accounts" && accounts.isNotEmpty()) items(if(showAllParties) accounts else accounts.take(20), key = { it.party }) { acc ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { openParty = acc.party }) {
                     Text(acc.party, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
@@ -3973,21 +3985,76 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             }, modifier=Modifier.fillMaxWidth()) { Text("ADD") }
         }}
         }
-        if(filter.isNotBlank()) item {
+        if(tab == "matrix") item {
+            val monthsBack = 8
+            val cal = Calendar.getInstance()
+            val cols = (0 until monthsBack).map { back ->
+                val c = Calendar.getInstance().apply {
+                    set(Calendar.DAY_OF_MONTH, 1); add(Calendar.MONTH, -(monthsBack - 1 - back))
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                }
+                val end = Calendar.getInstance().apply { timeInMillis = c.timeInMillis; add(Calendar.MONTH, 1) }
+                Triple(SimpleDateFormat("MMM", Locale.ENGLISH).format(Date(c.timeInMillis)), c.timeInMillis, end.timeInMillis)
+            }
+            val top = accounts.filter { it.net > 0.5 }.take(20)
+            Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("ACCOUNT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(120.dp))
+                    cols.forEach { (label, _, _) ->
+                        Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(62.dp))
+                    }
+                    Text("DUE", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(70.dp))
+                }
+                Divider()
+                top.forEach { acc ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Text(acc.party, fontSize = 9.sp, modifier = Modifier.width(120.dp), maxLines = 1)
+                        cols.forEach { (_, from, to) ->
+                            val v = invoices.filter { it.buyer.trim().equals(acc.party, true) && it.whenMs >= from && it.whenMs < to }
+                                .sumOf { it.total }
+                            Text(if(v <= 0.5) "\u2013" else inr(v), fontSize = 8.sp,
+                                color = if(v <= 0.5) Color.Gray else Color(0xFF1A1A1A), modifier = Modifier.width(62.dp))
+                        }
+                        Text(inr(acc.net), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            color = if(acc.net > 0.5) Color.Red else Color(0xFF2E7D32), modifier = Modifier.width(70.dp))
+                    }
+                    Divider(color = Color(0x10000000))
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text("TOTAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(120.dp))
+                    cols.forEach { (_, from, to) ->
+                        Text(inr(invoices.filter { it.whenMs >= from && it.whenMs < to }.sumOf { it.total }),
+                            fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(62.dp))
+                    }
+                    Text(inr(top.sumOf { it.net }), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp))
+                }
+            }
+            Text("What each account bought, month by month. Swipe sideways for the full year.",
+                fontSize = 8.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+        }
+
+        if(tab == "daybook" && filter.isNotBlank()) item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Showing: $filter", fontWeight = FontWeight.Bold)
                 TextButton(onClick = { filter = "" }) { Text("SHOW ALL") }
             }
         }
-        if(filter.isBlank() && shown.size > 20) item {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text("ENTRIES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-                TextButton(onClick = { showAllEntries = !showAllEntries }) {
-                    Text(if(showAllEntries) "SHOW FEWER" else "SHOW ALL " + shown.size, fontSize = 9.sp)
+        if(tab == "daybook") {
+            val pageSize = 25
+            val pages = ((shown.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+            val safePage = page.coerceIn(0, pages - 1)
+            item {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text("DAY BOOK  " + shown.size + " entries", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { if(safePage > 0) page = safePage - 1 }, enabled = safePage > 0) { Text("\u2039", fontSize = 16.sp) }
+                        Text((safePage + 1).toString() + " / " + pages, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { if(safePage < pages - 1) page = safePage + 1 }, enabled = safePage < pages - 1) { Text("\u203a", fontSize = 16.sp) }
+                    }
                 }
+                Divider()
             }
-        }
-        items(if(showAllEntries || filter.isNotBlank()) shown else shown.take(20), key = { it.id }) {
+            items(shown.drop(safePage * pageSize).take(pageSize), key = { it.id }) {
             Row(Modifier.padding(8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(it.party, fontWeight=FontWeight.Bold)
@@ -4005,6 +4072,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 }) { Icon(Icons.Default.Delete, "Del", tint = Color.Gray) }
             }
             Divider()
+        }
         }
         item { Spacer(Modifier.height(50.dp)) }
     }
