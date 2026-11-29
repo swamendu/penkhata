@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.39 · money tests"
+const val APP_VERSION = "9.40 · links"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -2061,6 +2061,7 @@ fun SchemeScreen() {
         value = withContext(Dispatchers.IO) { loadPriceDrops(ctx) }
     }
     var showDrop by remember { mutableStateOf(false) }
+    var openBillMs by remember { mutableStateOf<Long?>(null) }
     // one read of the year's sales, so every scheme counts against the same rows
     val sales by produceState(initialValue = emptyList<SaleRow>(), reload) {
         val now = System.currentTimeMillis()
@@ -2230,6 +2231,7 @@ fun SchemeScreen() {
     }
 
     val detail = editing
+    if(openBillMs != null) BillSheet(openBillMs!!, onClose = { openBillMs = null }, onChanged = { })
     if(detail != null && !showForm) {
         val p = schemeProgress(sales, detail)
         var claimedTxt by remember(detail.id) { mutableStateOf(if(detail.claimedAmt > 0) detail.claimedAmt.toString() else "") }
@@ -2310,6 +2312,10 @@ fun SchemeScreen() {
                                 Text(cl.inv + (if(cl.modelCode.isNotBlank()) "  \u00b7  " + cl.modelCode else ""), fontSize = 8.sp, color = Color.Gray, maxLines = 1)
                             }
                             Text("\u20b9" + inr(cl.amount), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { openBillMs = cl.billMs },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 3.dp, vertical = 0.dp)) {
+                                Text("BILL \u203a", fontSize = 7.sp)
+                            }
                             Text(cl.status, fontSize = 7.sp, fontWeight = FontWeight.Bold,
                                 color = when(cl.status) { "SETTLED" -> Color(0xFF2E7D32); "CLAIMED" -> Color(0xFF1565C0);
                                     "UPLOADED" -> Color(0xFFB26A00); else -> Color.Red },
@@ -2386,6 +2392,9 @@ fun SchemeScreen() {
         }
         if(schemes.isEmpty()) {
             Text("No schemes yet.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+            Text("Add one when a brand announces an offer: the plan number, the period, the model codes and the payout per unit. " +
+                 "The app then counts your sales against it and tells you which IMEIs still need uploading.",
+                fontSize = 9.sp, color = Color.Gray)
             Text("Add the slab or target scheme the brand gave you, and the app counts your sales against it.",
                 fontSize = 10.sp, color = Color.Gray)
         }
@@ -2498,7 +2507,7 @@ fun MarginScreen() {
             }
             Divider(color = Color(0x14000000))
         }
-        if(report.lines.isEmpty()) Text("No sales in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray,
+        if(report.lines.isEmpty()) Text("No bills in " + monthLabel + ". Step back a month, or make a bill and this fills itself.", fontSize = 11.sp, color = Color.Gray,
             modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(40.dp))
     }
@@ -2590,7 +2599,12 @@ fun SupplierPayScreen() {
                 fontSize = 10.sp, color = if(totalDue > 0.5) Color.Red else Color.Gray)
             Spacer(Modifier.height(8.dp))
         }
-        if(dues.isEmpty()) item { Text("No challans yet. Receive stock and the dues appear here.", fontSize = 11.sp, color = Color.Gray) }
+        if(dues.isEmpty()) item {
+            Text("No challans yet.", fontSize = 11.sp, color = Color.Gray)
+            Text("Dues appear the moment you receive stock: Stock \u2192 Received \u2192 a GRN against a distributor's challan. " +
+                 "Until then there is nothing owed and nothing to pay.",
+                fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
+        }
         items(dues, key = { it.distributor }) { d ->
             Row(Modifier.fillMaxWidth().clickable { paying = d }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -2747,6 +2761,7 @@ fun FinanceScreen() {
     var reload by remember { mutableStateOf(0) }
     var filter by rememberSaveable { mutableStateOf("PENDING") }
     var openLoan by remember { mutableStateOf<FinanceRec?>(null) }
+    var openBill by remember { mutableStateOf<Long?>(null) }
     val loans by produceState(initialValue = emptyList<FinanceRec>(), reload) {
         value = withContext(Dispatchers.IO) { loadFinance(ctx) }
     }
@@ -2900,6 +2915,9 @@ fun FinanceScreen() {
             dismissButton = { TextButton(onClick = { openLoan = null }) { Text("CANCEL") } })
     }
 
+    // the loan sheet and the bill behind it
+    if(openBill != null) BillSheet(openBill!!, onClose = { openBill = null }, onChanged = { reload++ })
+
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("FINANCE", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(loans.size.toString() + " loan(s)  \u00b7  \u20b9" + inr(pending) + " awaited from lenders", fontSize = 10.sp, color = Color.Gray)
@@ -2913,7 +2931,15 @@ fun FinanceScreen() {
                 }
             }
         }
-        if(shown.isEmpty()) Text("Nothing here.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+        if(shown.isEmpty()) {
+            Text(if(filter == "ALL") "No loans yet." else "Nothing " + filter.lowercase() + " right now.",
+                fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
+            Text(if(loans.isEmpty())
+                    "A loan appears here the moment a bill is paid by finance. Open Billing, tick Paid by finance, and enter the disbursement from the Delivery Order."
+                 else "Switch to Awaited to see the money the lenders still owe you.",
+                fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
+        }
+        Spacer(Modifier.height(6.dp))
         shown.forEach { f ->
             Row(Modifier.fillMaxWidth().clickable { openLoan = f }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
