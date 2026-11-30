@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.48 · merge"
+const val APP_VERSION = "9.49 · reminder moved"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1530,6 +1530,7 @@ fun BillsScreen() {
     var openMonth by remember { mutableStateOf<BillBucket?>(null) }
     var openDay by remember { mutableStateOf<BillBucket?>(null) }
     var sheetFor by remember { mutableStateOf<Long?>(null) }
+    var billsOffReload by remember { mutableStateOf(0) }
 
     val thisMonth = remember {
         val c = Calendar.getInstance().apply {
@@ -1664,7 +1665,44 @@ fun BillsScreen() {
     val listState = rememberLazyListState()
     val collapsed = listState.firstVisibleItemIndex > 1 ||
         (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > 40)
+    // read during composition, so tapping LATER actually recomposes it away
+    val offDue = remember(billsOffReload) { offDeviceDue(ctx) }
     LazyColumn(Modifier.padding(14.dp), state = listState) {
+        // once a week, one line: the copies on this phone do not survive losing it
+        if(offDue) item {
+            val days = offDeviceDaysAgo(ctx)
+            Card(Modifier.fillMaxWidth().padding(bottom = 6.dp)) { Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("\u26a0", fontSize = 11.sp, color = Color(0xFFB26A00))
+                Text(if(days < 0) "  No copy of this phone's data exists anywhere else."
+                     else "  Last copy off this phone: " + days + " days ago.",
+                    fontSize = 9.sp, color = Color(0xFFB26A00), modifier = Modifier.weight(1f))
+                TextButton(onClick = { snoozeOffDevice(ctx); billsOffReload++ },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                    Text("LATER", fontSize = 8.sp)
+                }
+                TextButton(onClick = {
+                    val name = "penkhata-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date())
+                    launchPicker(ctx, createDocIntent("application/zip", "$name.zip"), MainActivity.RC_BACKUP) { uri ->
+                        if(uri == null) return@launchPicker
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                try { ctx.contentResolver.openOutputStream(uri)?.use { it.write(backupPayload(ctx)) }; true }
+                                catch(e: Exception) { false }
+                            }
+                            if(ok) {
+                                ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE).edit()
+                                    .putLong("lastOffDeviceMs", System.currentTimeMillis()).apply()
+                                Toast.makeText(ctx, "Saved - that copy survives a lost phone", Toast.LENGTH_LONG).show()
+                            } else Toast.makeText(ctx, "Could not write the file", Toast.LENGTH_LONG).show()
+                            billsOffReload++
+                        }
+                    }
+                }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                    Text("SAVE", fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                }
+            }}
+        }
         item {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text("BILLS", fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -3753,36 +3791,6 @@ fun InvoiceScreen(isQuote: Boolean) {
         cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, bState,
         discountDivisor(prefs), financedAmt) else calcBase
 
-        // once a week, a quiet line: the copies on this phone do not survive losing it
-        if(!isQuote && offDeviceDue(ctx)) {
-            val days = offDeviceDaysAgo(ctx)
-            Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Column(Modifier.padding(10.dp)) {
-                Text("\u26a0 Keep a copy off this phone", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB26A00))
-                Text(if(days < 0) "You have never saved a backup anywhere but this phone. If it is lost, the shop's book goes with it."
-                     else "The last copy that left this phone was " + days + " days ago.",
-                    fontSize = 9.sp, color = Color.Gray)
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.End) {
-                    TextButton(onClick = { snoozeOffDevice(ctx); offReload++ }) { Text("LATER", fontSize = 9.sp) }
-                    TextButton(onClick = {
-                        val name = "penkhata-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date())
-                        launchPicker(ctx, createDocIntent("application/zip", "$name.zip"), MainActivity.RC_BACKUP) { uri ->
-                            if(uri == null) return@launchPicker
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    try { ctx.contentResolver.openOutputStream(uri)?.use { it.write(backupPayload(ctx)) }; true }
-                                    catch(e: Exception) { false }
-                                }
-                                if(ok) {
-                                    prefs.edit().putLong("lastOffDeviceMs", System.currentTimeMillis()).apply()
-                                    Toast.makeText(ctx, "Saved - that copy survives a lost phone", Toast.LENGTH_LONG).show()
-                                } else Toast.makeText(ctx, "Could not write the file", Toast.LENGTH_LONG).show()
-                                offReload++
-                            }
-                        }
-                    }) { Text("SAVE TO DRIVE", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-                }
-            }}
-        }
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text(if(isQuote) "QUOTATION" else "TAX INVOICE", fontSize = 24.sp, fontWeight = FontWeight.Bold, color=Color.Blue)
