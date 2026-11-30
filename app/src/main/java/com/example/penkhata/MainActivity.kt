@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.47 · off-phone copy"
+const val APP_VERSION = "9.48 · merge"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1186,6 +1186,7 @@ class MainActivity : FragmentActivity() {
         const val RC_IMPORT = 4208
         const val RC_PRICE_LIST = 4211
         const val RC_GSTR1 = 4212
+        const val RC_MERGE = 4213
         const val RC_XLSX_REPORT = 4209
         const val RC_BILLS_XLSX = 4210
         val pickers = mutableMapOf<Int, (android.net.Uri?) -> Unit>()
@@ -6543,6 +6544,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
     var confirmMaster by remember { mutableStateOf(false) }
     var restoreAuto by remember { mutableStateOf<File?>(null) }
     var autoReload by remember { mutableStateOf(0) }
+     var mergeReload by remember { mutableStateOf(0) }
     var confirmAll by remember { mutableStateOf(false) }
     fun doRestoreBytes(bytes: ByteArray) {
         scope.launch {
@@ -6743,6 +6745,31 @@ Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Ba
                     launchPicker(ctx, createDocIntent("application/octet-stream", "$name.pkh"), MainActivity.RC_BACKUP_ENC) { uri -> writeBackup(uri, true) }
             }, modifier=Modifier.fillMaxWidth()){ Text("BACKUP DATA") }; Spacer(Modifier.height(6.dp)); Button(onClick={ pickerInFlight = true; launchPicker(ctx, openDocIntent("application/json","application/zip","text/plain","application/octet-stream"), MainActivity.RC_RESTORE) { uri -> doRestore(uri) } }, modifier=Modifier.fillMaxWidth()){ Text("RESTORE DATA") } }}; Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Reset", fontWeight=FontWeight.Bold); Text("Master reset clears bills, PDFs, customers, stock, ledger and expenses but keeps every setting on this screen. Total reset clears those as well and starts the app empty.", fontSize=10.sp); Spacer(Modifier.height(8.dp)); Button(onClick={ confirmMaster = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFEF6C00))){ Text("MASTER RESET (KEEP SETTINGS)") }; Spacer(Modifier.height(6.dp)); Button(onClick={ confirmAll = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFC62828))){ Text("TOTAL RESET (EVERYTHING)") } }};
             }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                pickerInFlight = true
+                launchPicker(ctx, openDocIntent("application/json", "application/zip", "text/plain", "application/octet-stream"),
+                    MainActivity.RC_MERGE) { uri ->
+                    pickerInFlight = false
+                    if(uri == null) return@launchPicker
+                    scope.launch {
+                        val report = withContext(Dispatchers.IO) {
+                            try {
+                                val raw = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                                val text = backupTextFrom(raw)
+                                mergeJson(ctx, text)
+                            } catch(e: Exception) { MergeReport(error = e.message ?: "unknown") }
+                        }
+                        Toast.makeText(ctx, if(report.error.isNotBlank()) report.error
+                            else "Merged: " + report.customers + " customers, " + report.stock + " units, " +
+                                 report.bills + " bills" + (if(report.skipped > 0) ", " + report.skipped + " already here" else ""),
+                            Toast.LENGTH_LONG).show()
+                        mergeReload++
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("MERGE FROM ANOTHER PHONE") }
+            Text("Adds what this phone does not have and changes nothing it does. Customers by phone number, units by IMEI, bills by invoice number.",
+                fontSize = 8.sp, color = Color.Gray)
 Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
     val autos = autoBackupFiles(ctx)
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -7219,6 +7246,90 @@ fun autoBackupInfo(ctx: Context): Pair<Long, Int> {
     val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
     val last = prefLong(prefs, "lastAutoBackupMs", 0L)
     return last to autoBackupFiles(ctx).size
+}
+
+// ---------------------------------------------------------------- merge from another phone
+// Restore replaces. Two counters need the opposite: bring in what this phone does not have and
+// touch nothing it already does. Natural keys only - a phone number, an IMEI, an invoice number -
+// because a row id on one phone means nothing on another.
+data class MergeReport(val customers: Int = 0, val stock: Int = 0, val bills: Int = 0, val skipped: Int = 0,
+                       val error: String = "")
+
+// The merge takes the same file a restore does: a zip with backup.json in it, or the json itself.
+fun backupTextFrom(bytes: ByteArray): String {
+    val isZip = bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+    if(!isZip) return String(bytes, Charsets.UTF_8)
+    ZipInputStream(BufferedInputStream(java.io.ByteArrayInputStream(bytes))).use { zis ->
+        var entry = zis.nextEntry
+        while(entry != null) {
+            if(entry.name == "backup.json") return zis.readBytes().toString(Charsets.UTF_8)
+            entry = zis.nextEntry
+        }
+    }
+    return ""
+}
+
+fun mergeJson(ctx: Context, text: String): MergeReport {
+    val root = try { JSONObject(text) } catch(e: Exception) { return MergeReport(error = "That file is not a PenKhata backup") }
+    if(root.optString("type") != "penkhata-backup") return MergeReport(error = "That file is not a PenKhata backup")
+    var customers = 0; var stock = 0; var bills = 0; var skipped = 0
+    try {
+        val w = db(ctx).writableDatabase
+        w.beginTransaction()
+        try {
+            // a customer is the phone number; an existing name is never overwritten
+            root.optJSONArray("customers")?.let { arr ->
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val phone = o.optString("phone").trim()
+                    if(phone.isBlank()) { skipped++; continue }
+                    val cv = android.content.ContentValues()
+                    cv.put("phone", phone)
+                    cv.put("name", o.optString("name")); cv.put("addr1", o.optString("addr1"))
+                    cv.put("addr2", o.optString("addr2")); cv.put("lmk", o.optString("lmk"))
+                    cv.put("pin", o.optString("pin")); cv.put("gst", o.optString("gst"))
+                    cv.put("state", o.optString("state"))
+                    cv.put("firstMs", o.optLong("firstMs", 0L)); cv.put("lastMs", o.optLong("lastMs", 0L))
+                    cv.put("bills", o.optInt("bills", 0))
+                    val id = w.insertWithOnConflict("customers", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+                    if(id == -1L) skipped++ else customers++
+                }
+            }
+            // a unit is its IMEI
+            root.optJSONArray("stock")?.let { arr ->
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val imei = o.optString("imei").trim()
+                    if(imei.isBlank()) { skipped++; continue }
+                    var exists = false
+                    w.rawQuery("SELECT 1 FROM stock WHERE imei = ? LIMIT 1", arrayOf(imei)).use { c -> exists = c.moveToFirst() }
+                    if(exists) { skipped++; continue }
+                    val cv = android.content.ContentValues()
+                    cv.put("model", o.optString("model")); cv.put("imei", imei)
+                    cv.put("hsn", o.optString("hsn")); cv.put("cost", o.optDouble("cost", 0.0))
+                    cv.put("mrp", o.optDouble("mrp", 0.0)); cv.put("qty", o.optInt("qty", 1))
+                    cv.put("supplier", o.optString("supplier")); cv.put("addedOn", o.optString("addedOn"))
+                    cv.put("brand", o.optString("brand")); cv.put("cls", o.optString("cls"))
+                    try { w.insert("stock", null, cv); stock++ } catch(e: Exception) { skipped++ }
+                }
+            }
+            // a bill is its invoice number on its date
+            root.optJSONArray("invoices")?.let { arr ->
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val inv = o.optString("inv").trim(); val date = o.optString("date").trim()
+                    if(inv.isBlank()) { skipped++; continue }
+                    var exists = false
+                    w.rawQuery("SELECT 1 FROM bills WHERE inv = ? AND date = ? LIMIT 1", arrayOf(inv, date)).use { c -> exists = c.moveToFirst() }
+                    if(exists) { skipped++; continue }
+                    // a fresh ms, so two phones cannot collide on the same millisecond
+                    insertBillRow(w, o, System.currentTimeMillis() + bills); bills++
+                }
+            }
+            w.setTransactionSuccessful()
+        } finally { w.endTransaction() }
+    } catch(e: Exception) { return MergeReport(customers, stock, bills, skipped, "Merge failed: " + (e.message ?: "unknown")) }
+    return MergeReport(customers, stock, bills, skipped)
 }
 
 // ---------------------------------------------------------------- off-device reminder
