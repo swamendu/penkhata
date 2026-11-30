@@ -257,6 +257,10 @@ def test_source_agrees():
         ("margin subtracts the dealer share", r"dealerShare"),
         ("margin subtracts the interest subsidy", r"subsidyByBill"),
         ("price list matches on the model code", r"byCode\[r\.modelCode\]"),
+        ("the backup carries the SKU master", r'"skus" to listOf\('),
+        ("the backup carries the branches, so numbering survives", r'"branches" to listOf\('),
+        ("the backup carries the distributors", r'"distributors" to listOf\('),
+        ("a restore makes sure an outlet exists", r"ensureBranch\(ctx\)"),
         ("a missing mode price falls back to the MOP", r"cv\.put\(\"mrp\", r\.mop\)"),
     ]
     for name, pattern in rules:

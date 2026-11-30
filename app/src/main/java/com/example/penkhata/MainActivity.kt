@@ -7252,6 +7252,18 @@ fun snoozeOffDevice(ctx: Context) {
 // The tables a restore must carry. Everything a shop cannot re-enter by hand: what it received,
 // what it owes, what it lent, what it is owed, and which schemes it is chasing.
 val BACKUP_TABLES: List<Pair<String, List<String>>> = listOf(
+    // the master data first: a restore that loses the catalogue is a shop that cannot bill
+    "branches" to listOf("code","name","address","pincode","gstin","phone","state","series","nextSerial"),
+    "people" to listOf("id","name","role","branch","phone","active"),
+    "brands" to listOf("id","name"),
+    "categories" to listOf("id","name"),
+    "models" to listOf("id","brand","category","name"),
+    "skus" to listOf("sku","brand","category","model","variant","hsn","gstRate","mrp","identType","modelId","modelCode",
+        "dp","mop","cashPrice","cardPrice","financePrice"),
+    "products" to listOf("id","brand","category","model","hsn","gstRate","mrp","warrantyMonths","serialised"),
+    "distributors" to listOf("id","name","gstin","phone","address","creditLimit","creditDays","brands","active"),
+    "dist_brands" to listOf("distributor","brand","categories"),
+    "meta" to listOf("k","v"),
     "grn" to listOf("id","no","distributor","brand","date","docType","paperTotal","taxable","gst","total",
         "creditDays","status","branch","createdAt","reversal","reversedAt"),
     "grn_lines" to listOf("id","grnId","sku","model","variant","category","hsn","gstRate","units","price","taxable","identType"),
@@ -9441,6 +9453,8 @@ fun restoreJson(ctx: Context, text: String): String {
             val arr = root.optJSONArray(table) ?: continue
             extra += restoreTable(ctx, table, cols, arr)
         }
+        // a shop with no outlet cannot number a bill; make one if the file carried none
+        try { ensureBranch(ctx) } catch(e: Exception) { }
         // the customer master is replaced only when the file actually carries one: an older
         // backup has no customers, and wiping the list would lose names that never billed
         if((root.optJSONArray("customers")?.length() ?: 0) > 0) w.delete("customers", null, null)
