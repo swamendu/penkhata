@@ -94,7 +94,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.47 · off-phone copy"
+const val APP_VERSION = "9.48 · merge"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -529,7 +529,9 @@ data class GrnLine(val sku: String, val model: String, val variant: String, val 
                    val gstRate: Double, val units: Int, val price: Double, val identType: String)
 data class SkuInfo(val sku: String, val brand: String, val category: String, val model: String, val variant: String,
                    val hsn: String, val gstRate: Double, val mrp: Double, val identType: String,
-                   val modelCode: String = "")
+                   val modelCode: String = "",
+                   val dp: Double = 0.0, val mop: Double = 0.0,
+                   val cashPrice: Double = 0.0, val cardPrice: Double = 0.0, val financePrice: Double = 0.0)
 data class StockUnit(val id: Long, val grnId: Long, val sku: String, val serial1: String, val serial2: String,
                      val cost: Double, val dateIn: String, val status: String)
 
@@ -625,21 +627,31 @@ fun migrateModels(ctx: Context) {
 fun loadSkus(ctx: Context): List<SkuInfo> {
     val out = mutableListOf<SkuInfo>()
     try {
-        db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'') FROM skus ORDER BY model, variant", null).use { c ->
+        db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'')," +
+            "IFNULL(dp,0),IFNULL(mop,0),IFNULL(cashPrice,0),IFNULL(cardPrice,0),IFNULL(financePrice,0) FROM skus ORDER BY model, variant", null).use { c ->
             while(c.moveToNext()) out.add(SkuInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "",
                 c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL",
-                c.getString(9) ?: ""))
+                c.getString(9) ?: "", c.getDouble(10), c.getDouble(11), c.getDouble(12), c.getDouble(13), c.getDouble(14)))
         }
     } catch(e: Exception) { }
     return out
 }
 fun findSku(ctx: Context, sku: String): SkuInfo? = try {
-    db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'') FROM skus WHERE sku=?", arrayOf(sku.trim())).use { c ->
+    db(ctx).readableDatabase.rawQuery("SELECT sku,brand,category,model,variant,hsn,gstRate,mrp,identType,IFNULL(modelCode,'')," +
+        "IFNULL(dp,0),IFNULL(mop,0),IFNULL(cashPrice,0),IFNULL(cardPrice,0),IFNULL(financePrice,0) FROM skus WHERE sku=?", arrayOf(sku.trim())).use { c ->
         if(c.moveToFirst()) SkuInfo(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "",
             c.getString(4) ?: "", c.getString(5) ?: "", c.getDouble(6), c.getDouble(7), c.getString(8) ?: "SERIAL",
-            c.getString(9) ?: "") else null
+            c.getString(9) ?: "", c.getDouble(10), c.getDouble(11), c.getDouble(12), c.getDouble(13), c.getDouble(14)) else null
     }
 } catch(e: Exception) { null }
+// The prices a model carries, from whatever price list was imported. Empty when none has been.
+fun skuPricesFor(ctx: Context, model: String, variant: String): List<Pair<String, Double>> {
+    return try {
+        val k = loadSkus(ctx).firstOrNull { it.model.equals(model, true) && it.variant.equals(variant, true) } ?: return emptyList()
+        listOf("CASH" to k.cashPrice, "CARD" to k.cardPrice, "FINANCE" to k.financePrice, "MOP" to k.mop)
+    } catch(e: Exception) { emptyList() }
+}
+
 fun saveSku(ctx: Context, k: SkuInfo): String? {
     val cv = android.content.ContentValues()
     cv.put("sku", k.sku); cv.put("brand", k.brand); cv.put("category", k.category); cv.put("model", k.model)
@@ -1174,6 +1186,7 @@ class MainActivity : FragmentActivity() {
         const val RC_IMPORT = 4208
         const val RC_PRICE_LIST = 4211
         const val RC_GSTR1 = 4212
+        const val RC_MERGE = 4213
         const val RC_XLSX_REPORT = 4209
         const val RC_BILLS_XLSX = 4210
         val pickers = mutableMapOf<Int, (android.net.Uri?) -> Unit>()
@@ -3694,6 +3707,7 @@ fun InvoiceScreen(isQuote: Boolean) {
     var custResults by remember { mutableStateOf(listOf<BuyerInfo>()) }
     var bGst by rememberSaveable { mutableStateOf("") }; var bState by rememberSaveable { mutableStateOf("") }
     var iDesc by rememberSaveable { mutableStateOf("") }; var iSerial by rememberSaveable { mutableStateOf("") }
+    var iPrices by remember { mutableStateOf(emptyList<Pair<String, Double>>()) }
     var iHsn by rememberSaveable { mutableStateOf("") }; var iQty by rememberSaveable { mutableStateOf("1") }
     var iRate by rememberSaveable { mutableStateOf("") }; var iUnit by rememberSaveable { mutableStateOf("pcs") }
     var iTax by rememberSaveable { mutableStateOf(prefs.getString("defTax", "18") ?: "18") }
@@ -3731,6 +3745,7 @@ fun InvoiceScreen(isQuote: Boolean) {
         iHsn = e.hsn
         if(e.mrp > 0.0) iRate = if(e.mrp == e.mrp.toLong().toDouble()) e.mrp.toLong().toString() else e.mrp.toString()
         iQty = "1"
+        iPrices = skuPricesFor(ctx, e.model, e.variant)
         Toast.makeText(ctx, "Filled from stock: " + e.model, Toast.LENGTH_SHORT).show()
     }
     fun applyCustomerByPhone(phoneNo: String) {
@@ -3959,9 +3974,25 @@ fun InvoiceScreen(isQuote: Boolean) {
                             iSerial = hit.second; iHsn = e.hsn
                             if(e.mrp > 0.0) iRate = if(e.mrp == e.mrp.toLong().toDouble()) e.mrp.toLong().toString() else e.mrp.toString()
                             iQty = "1"
+                            iPrices = skuPricesFor(ctx, e.model, e.variant)
                         } else iDesc = picked
                     }, Modifier.weight(1f), allowNew = true)
                 IconButton(onClick = { startImeiScan() }) { Icon(Icons.Default.QrCodeScanner, "Scan IMEI") }
+            }
+            // a price list carries a landing price per way of paying; show them, apply on tap
+            if(iPrices.any { it.second > 0.5 }) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp)) {
+                    iPrices.filter { it.second > 0.5 }.forEach { (label, price) ->
+                        val on = Math.abs((iRate.toDoubleOrNull() ?: 0.0) - price) < 0.5
+                        OutlinedButton(onClick = {
+                            iRate = if(price == price.toLong().toDouble()) price.toLong().toString() else price.toString()
+                        }, modifier = Modifier.padding(end = 5.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 1.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
+                            Text(label + " \u20b9" + inr(price), fontSize = 8.sp, color = if(on) Color.White else Color.Black)
+                        }
+                    }
+                }
             }
             if(iSerial.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Serial: " + iSerial, fontSize = 10.sp, color = Color(0xFF2E7D32), modifier = Modifier.weight(1f), maxLines = 2)
@@ -6521,6 +6552,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
     var confirmMaster by remember { mutableStateOf(false) }
     var restoreAuto by remember { mutableStateOf<File?>(null) }
     var autoReload by remember { mutableStateOf(0) }
+     var mergeReload by remember { mutableStateOf(0) }
     var confirmAll by remember { mutableStateOf(false) }
     fun doRestoreBytes(bytes: ByteArray) {
         scope.launch {
@@ -6721,6 +6753,31 @@ Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Ba
                     launchPicker(ctx, createDocIntent("application/octet-stream", "$name.pkh"), MainActivity.RC_BACKUP_ENC) { uri -> writeBackup(uri, true) }
             }, modifier=Modifier.fillMaxWidth()){ Text("BACKUP DATA") }; Spacer(Modifier.height(6.dp)); Button(onClick={ pickerInFlight = true; launchPicker(ctx, openDocIntent("application/json","application/zip","text/plain","application/octet-stream"), MainActivity.RC_RESTORE) { uri -> doRestore(uri) } }, modifier=Modifier.fillMaxWidth()){ Text("RESTORE DATA") } }}; Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Reset", fontWeight=FontWeight.Bold); Text("Master reset clears bills, PDFs, customers, stock, ledger and expenses but keeps every setting on this screen. Total reset clears those as well and starts the app empty.", fontSize=10.sp); Spacer(Modifier.height(8.dp)); Button(onClick={ confirmMaster = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFEF6C00))){ Text("MASTER RESET (KEEP SETTINGS)") }; Spacer(Modifier.height(6.dp)); Button(onClick={ confirmAll = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFC62828))){ Text("TOTAL RESET (EVERYTHING)") } }};
             }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                pickerInFlight = true
+                launchPicker(ctx, openDocIntent("application/json", "application/zip", "text/plain", "application/octet-stream"),
+                    MainActivity.RC_MERGE) { uri ->
+                    pickerInFlight = false
+                    if(uri == null) return@launchPicker
+                    scope.launch {
+                        val report = withContext(Dispatchers.IO) {
+                            try {
+                                val raw = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                                val text = backupTextFrom(raw)
+                                mergeJson(ctx, text)
+                            } catch(e: Exception) { MergeReport(error = e.message ?: "unknown") }
+                        }
+                        Toast.makeText(ctx, if(report.error.isNotBlank()) report.error
+                            else "Merged: " + report.customers + " customers, " + report.stock + " units, " +
+                                 report.bills + " bills" + (if(report.skipped > 0) ", " + report.skipped + " already here" else ""),
+                            Toast.LENGTH_LONG).show()
+                        mergeReload++
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("MERGE FROM ANOTHER PHONE") }
+            Text("Adds what this phone does not have and changes nothing it does. Customers by phone number, units by IMEI, bills by invoice number.",
+                fontSize = 8.sp, color = Color.Gray)
 Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
     val autos = autoBackupFiles(ctx)
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -7199,6 +7256,90 @@ fun autoBackupInfo(ctx: Context): Pair<Long, Int> {
     return last to autoBackupFiles(ctx).size
 }
 
+// ---------------------------------------------------------------- merge from another phone
+// Restore replaces. Two counters need the opposite: bring in what this phone does not have and
+// touch nothing it already does. Natural keys only - a phone number, an IMEI, an invoice number -
+// because a row id on one phone means nothing on another.
+data class MergeReport(val customers: Int = 0, val stock: Int = 0, val bills: Int = 0, val skipped: Int = 0,
+                       val error: String = "")
+
+// The merge takes the same file a restore does: a zip with backup.json in it, or the json itself.
+fun backupTextFrom(bytes: ByteArray): String {
+    val isZip = bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+    if(!isZip) return String(bytes, Charsets.UTF_8)
+    ZipInputStream(BufferedInputStream(java.io.ByteArrayInputStream(bytes))).use { zis ->
+        var entry = zis.nextEntry
+        while(entry != null) {
+            if(entry.name == "backup.json") return zis.readBytes().toString(Charsets.UTF_8)
+            entry = zis.nextEntry
+        }
+    }
+    return ""
+}
+
+fun mergeJson(ctx: Context, text: String): MergeReport {
+    val root = try { JSONObject(text) } catch(e: Exception) { return MergeReport(error = "That file is not a PenKhata backup") }
+    if(root.optString("type") != "penkhata-backup") return MergeReport(error = "That file is not a PenKhata backup")
+    var customers = 0; var stock = 0; var bills = 0; var skipped = 0
+    try {
+        val w = db(ctx).writableDatabase
+        w.beginTransaction()
+        try {
+            // a customer is the phone number; an existing name is never overwritten
+            root.optJSONArray("customers")?.let { arr ->
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val phone = o.optString("phone").trim()
+                    if(phone.isBlank()) { skipped++; continue }
+                    val cv = android.content.ContentValues()
+                    cv.put("phone", phone)
+                    cv.put("name", o.optString("name")); cv.put("addr1", o.optString("addr1"))
+                    cv.put("addr2", o.optString("addr2")); cv.put("lmk", o.optString("lmk"))
+                    cv.put("pin", o.optString("pin")); cv.put("gst", o.optString("gst"))
+                    cv.put("state", o.optString("state"))
+                    cv.put("firstMs", o.optLong("firstMs", 0L)); cv.put("lastMs", o.optLong("lastMs", 0L))
+                    cv.put("bills", o.optInt("bills", 0))
+                    val id = w.insertWithOnConflict("customers", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+                    if(id == -1L) skipped++ else customers++
+                }
+            }
+            // a unit is its IMEI
+            root.optJSONArray("stock")?.let { arr ->
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val imei = o.optString("imei").trim()
+                    if(imei.isBlank()) { skipped++; continue }
+                    var exists = false
+                    w.rawQuery("SELECT 1 FROM stock WHERE imei = ? LIMIT 1", arrayOf(imei)).use { c -> exists = c.moveToFirst() }
+                    if(exists) { skipped++; continue }
+                    val cv = android.content.ContentValues()
+                    cv.put("model", o.optString("model")); cv.put("imei", imei)
+                    cv.put("hsn", o.optString("hsn")); cv.put("cost", o.optDouble("cost", 0.0))
+                    cv.put("mrp", o.optDouble("mrp", 0.0)); cv.put("qty", o.optInt("qty", 1))
+                    cv.put("supplier", o.optString("supplier")); cv.put("addedOn", o.optString("addedOn"))
+                    cv.put("brand", o.optString("brand")); cv.put("cls", o.optString("cls"))
+                    try { w.insert("stock", null, cv); stock++ } catch(e: Exception) { skipped++ }
+                }
+            }
+            // a bill is its invoice number on its date
+            root.optJSONArray("invoices")?.let { arr ->
+                for(i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val inv = o.optString("inv").trim(); val date = o.optString("date").trim()
+                    if(inv.isBlank()) { skipped++; continue }
+                    var exists = false
+                    w.rawQuery("SELECT 1 FROM bills WHERE inv = ? AND date = ? LIMIT 1", arrayOf(inv, date)).use { c -> exists = c.moveToFirst() }
+                    if(exists) { skipped++; continue }
+                    // a fresh ms, so two phones cannot collide on the same millisecond
+                    insertBillRow(w, o, System.currentTimeMillis() + bills); bills++
+                }
+            }
+            w.setTransactionSuccessful()
+        } finally { w.endTransaction() }
+    } catch(e: Exception) { return MergeReport(customers, stock, bills, skipped, "Merge failed: " + (e.message ?: "unknown")) }
+    return MergeReport(customers, stock, bills, skipped)
+}
+
 // ---------------------------------------------------------------- off-device reminder
 // A backup on the same phone protects against a bad restore, not against a lost phone. This asks,
 // once a week, for one copy that leaves the device.
@@ -7230,6 +7371,18 @@ fun snoozeOffDevice(ctx: Context) {
 // The tables a restore must carry. Everything a shop cannot re-enter by hand: what it received,
 // what it owes, what it lent, what it is owed, and which schemes it is chasing.
 val BACKUP_TABLES: List<Pair<String, List<String>>> = listOf(
+    // the master data first: a restore that loses the catalogue is a shop that cannot bill
+    "branches" to listOf("code","name","address","pincode","gstin","phone","state","series","nextSerial"),
+    "people" to listOf("id","name","role","branch","phone","active"),
+    "brands" to listOf("id","name"),
+    "categories" to listOf("id","name"),
+    "models" to listOf("id","brand","category","name"),
+    "skus" to listOf("sku","brand","category","model","variant","hsn","gstRate","mrp","identType","modelId","modelCode",
+        "dp","mop","cashPrice","cardPrice","financePrice"),
+    "products" to listOf("id","brand","category","model","hsn","gstRate","mrp","warrantyMonths","serialised"),
+    "distributors" to listOf("id","name","gstin","phone","address","creditLimit","creditDays","brands","active"),
+    "dist_brands" to listOf("distributor","brand","categories"),
+    "meta" to listOf("k","v"),
     "grn" to listOf("id","no","distributor","brand","date","docType","paperTotal","taxable","gst","total",
         "creditDays","status","branch","createdAt","reversal","reversedAt"),
     "grn_lines" to listOf("id","grnId","sku","model","variant","category","hsn","gstRate","units","price","taxable","identType"),
@@ -9419,6 +9572,8 @@ fun restoreJson(ctx: Context, text: String): String {
             val arr = root.optJSONArray(table) ?: continue
             extra += restoreTable(ctx, table, cols, arr)
         }
+        // a shop with no outlet cannot number a bill; make one if the file carried none
+        try { ensureBranch(ctx) } catch(e: Exception) { }
         // the customer master is replaced only when the file actually carries one: an older
         // backup has no customers, and wiping the list would lose names that never billed
         if((root.optJSONArray("customers")?.length() ?: 0) > 0) w.delete("customers", null, null)
