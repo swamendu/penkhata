@@ -59,6 +59,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -94,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.49 · reminder moved"
+const val APP_VERSION = "9.50 · reading size"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1204,8 +1206,43 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashLogger(this)
-        setContent { MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF2E7D32))) { MainAppScreen() } }
+        setContent { MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF2E7D32))) {
+            TextSize.load(getSharedPreferences("penkhata_data", android.content.Context.MODE_PRIVATE))
+            TypeScale { MainAppScreen() }
+        } }
     }
+}
+
+// ---------------------------------------------------------------- reading size
+// The person reading decides the size, not the screen. A 6.7 inch phone and a 12 inch tablet
+// need different layouts, but the same eyes: a 50-year-old at a counter needs larger type than
+// any of them ship by default.
+object TextSize {
+    // "normal", "large", "xlarge"
+    val scale = mutableStateOf(1.0f)
+
+    fun load(prefs: android.content.SharedPreferences) {
+        scale.value = when((prefs.getString("textSize", "normal") ?: "normal").lowercase()) {
+            "large" -> 1.15f
+            "xlarge" -> 1.32f
+            else -> 1.0f
+        }
+    }
+
+    fun set(prefs: android.content.SharedPreferences, key: String) {
+        prefs.edit().putString("textSize", key).apply()
+        scale.value = when(key.lowercase()) { "large" -> 1.15f; "xlarge" -> 1.32f; else -> 1.0f }
+    }
+}
+
+// Scaling fontScale rather than 629 call sites: every sp in the app grows, nothing else moves.
+@Composable
+fun TypeScale(content: @Composable () -> Unit) {
+    val base = LocalDensity.current
+    val s = TextSize.scale.value
+    CompositionLocalProvider(
+        LocalDensity provides Density(density = base.density, fontScale = base.fontScale * s)
+    ) { content() }
 }
 
 // ---------------------------------------------------------------- first run
@@ -1229,53 +1266,53 @@ fun OnboardingScreen(onDone: (multi: Boolean, dest: String) -> Unit) {
                 ) { Text("PK", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White) }
                 Spacer(Modifier.height(12.dp))
                 Text("PenKhata", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
-                Text("Billing, stock and customers", fontSize = 11.sp, color = Color.Gray)
+                Text("Billing, stock and customers", fontSize = 13.sp, color = Color.Gray)
             }
             "outlet" -> Column(Modifier.fillMaxWidth().padding(24.dp)) {
                 Text("Is this one shop or several?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text("This decides how invoice numbers are built, and whether the app shows outlets at all.",
-                    fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+                    fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(18.dp))
                 Card(Modifier.fillMaxWidth().clickable { multi = false; step = "start" }) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("One shop", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("One shop", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text("MOBMAN/26-27/00001 - your firm prefix, one counter, no branch codes.",
-                            fontSize = 10.sp, color = Color.Gray)
+                            fontSize = 12.sp, color = Color.Gray)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Card(Modifier.fillMaxWidth().clickable { multi = true; step = "start" }) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("More than one shop", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("More than one shop", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text("S11/SA2627/00001 - each outlet has its own code, series and counter.",
-                            fontSize = 10.sp, color = Color.Gray)
+                            fontSize = 12.sp, color = Color.Gray)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                Text("You can change this later under Settings -> Team.", fontSize = 9.sp, color = Color.Gray)
+                Text("You can change this later under Settings -> Team.", fontSize = 11.sp, color = Color.Gray)
             }
             "start" -> Column(Modifier.fillMaxWidth().padding(24.dp)) {
                 Text("Starting fresh, or bringing your data?", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text("Both end up in Settings - one fills in your business details, the other opens the backup you already have.",
-                    fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+                    fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(18.dp))
                 Card(Modifier.fillMaxWidth().clickable { onDone(multi, "business") }) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("This is a new shop", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("This is a new shop", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text("Firm name, GSTIN, address and invoice prefix - then you are ready to bill.",
-                            fontSize = 10.sp, color = Color.Gray)
+                            fontSize = 12.sp, color = Color.Gray)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Card(Modifier.fillMaxWidth().clickable { onDone(multi, "backup") }) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("I have a backup to restore", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("I have a backup to restore", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text("Opens Backup & Restore. Your bills, stock and customers come back from the file.",
-                            fontSize = 10.sp, color = Color.Gray)
+                            fontSize = 12.sp, color = Color.Gray)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                TextButton(onClick = { step = "outlet" }) { Text("BACK", fontSize = 10.sp) }
+                TextButton(onClick = { step = "outlet" }) { Text("BACK", fontSize = 12.sp) }
             }
         }
     }
@@ -1455,8 +1492,8 @@ fun MainAppScreen() {
         }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("\u2630", fontSize = 22.sp, modifier = Modifier.clickable { menuOpen = true }.padding(8.dp))
-            Text(activeBranchCode(prefs).ifBlank { "PenKhata" }, fontSize = 11.sp, color = Color.Gray, modifier = Modifier.weight(1f))
-            Text(activeRole(prefs), fontSize = 9.sp, color = Color.Gray)
+            Text(activeBranchCode(prefs).ifBlank { "PenKhata" }, fontSize = 13.sp, color = Color.Gray, modifier = Modifier.weight(1f))
+            Text(activeRole(prefs), fontSize = 11.sp, color = Color.Gray)
         }
         Box(Modifier.weight(1f)) { key(dataVersion) { when(currentScreen) {
         "dashboard" -> InvoiceScreen(false)
@@ -1480,8 +1517,8 @@ fun MainAppScreen() {
         if(menuOpen) Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable { menuOpen = false }) {
             Card(Modifier.fillMaxWidth(0.8f).fillMaxHeight().background(Color.White)) { Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text("MENU", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("\u2715", fontSize = 18.sp, modifier = Modifier.clickable { menuOpen = false }.padding(6.dp))
+                    Text("MENU", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("\u2715", fontSize = 20.sp, modifier = Modifier.clickable { menuOpen = false }.padding(6.dp))
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
                 listOf(
@@ -1501,12 +1538,12 @@ fun MainAppScreen() {
                     "gst" to "GST returns",
                     "settings" to "Settings"
                 ).forEach { (id, label) ->
-                    Text(label, fontSize = 14.sp, modifier = Modifier.fillMaxWidth()
+                    Text(label, fontSize = 16.sp, modifier = Modifier.fillMaxWidth()
                         .clickable { currentScreen = id; menuOpen = false }
                         .padding(vertical = 10.dp))
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
-                Text("Acting as " + activePerson(prefs) + " (" + activeRole(prefs) + ")", fontSize = 10.sp, color = Color.Gray)
+                Text("Acting as " + activePerson(prefs) + " (" + activeRole(prefs) + ")", fontSize = 12.sp, color = Color.Gray)
             }}
         }
     }}
@@ -1613,8 +1650,8 @@ fun BillsScreen() {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("\u2039", fontSize = 22.sp, modifier = Modifier.clickable { openDay = null }.padding(end = 8.dp))
                 Column {
-                    Text(day.label, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text(rows.size.toString() + " bill(s)  \u00b7  \u20b9" + inr(day.total), fontSize = 10.sp, color = Color.Gray)
+                    Text(day.label, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(rows.size.toString() + " bill(s)  \u00b7  \u20b9" + inr(day.total), fontSize = 12.sp, color = Color.Gray)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1630,27 +1667,27 @@ fun BillsScreen() {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("\u2039", fontSize = 22.sp, modifier = Modifier.clickable { openMonth = null }.padding(end = 8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(m.label, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(m.label, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(m.bills.toString() + " bills  \u00b7  \u20b9" + inr(m.total) +
-                         (if(m.due > 0.5) "  \u00b7  due \u20b9" + inr(m.due) else ""), fontSize = 10.sp, color = Color.Gray)
+                         (if(m.due > 0.5) "  \u00b7  due \u20b9" + inr(m.due) else ""), fontSize = 12.sp, color = Color.Gray)
                 }
             }
             Spacer(Modifier.height(6.dp))
             Card(Modifier.fillMaxWidth().clickable { openDay = BillBucket(m.key, m.label + " (all)", m.bills, m.total, m.due, m.startMs, m.endMs) }) {
                 Row(Modifier.padding(12.dp), Arrangement.SpaceBetween) {
-                    Text("All bills this month", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(m.bills.toString() + "  \u00b7  \u20b9" + inr(m.total), fontSize = 11.sp)
+                    Text("All bills this month", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(m.bills.toString() + "  \u00b7  \u20b9" + inr(m.total), fontSize = 13.sp)
                 }
             }
             Spacer(Modifier.height(6.dp))
             days.forEach { d ->
                 Row(Modifier.fillMaxWidth().clickable { openDay = d }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("\u25b8", fontSize = 12.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
+                    Text("\u25b8", fontSize = 14.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(d.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(d.bills.toString() + (if(d.bills == 1) " bill" else " bills"), fontSize = 9.sp, color = Color.Gray)
+                        Text(d.label, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(d.bills.toString() + (if(d.bills == 1) " bill" else " bills"), fontSize = 11.sp, color = Color.Gray)
                     }
-                    Text("\u20b9" + inr(d.total), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("\u20b9" + inr(d.total), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 Divider(color = Color(0x18000000))
             }
@@ -1673,13 +1710,13 @@ fun BillsScreen() {
             val days = offDeviceDaysAgo(ctx)
             Card(Modifier.fillMaxWidth().padding(bottom = 6.dp)) { Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("\u26a0", fontSize = 11.sp, color = Color(0xFFB26A00))
+                Text("\u26a0", fontSize = 13.sp, color = Color(0xFFB26A00))
                 Text(if(days < 0) "  No copy of this phone's data exists anywhere else."
                      else "  Last copy off this phone: " + days + " days ago.",
-                    fontSize = 9.sp, color = Color(0xFFB26A00), modifier = Modifier.weight(1f))
+                    fontSize = 11.sp, color = Color(0xFFB26A00), modifier = Modifier.weight(1f))
                 TextButton(onClick = { snoozeOffDevice(ctx); billsOffReload++ },
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                    Text("LATER", fontSize = 8.sp)
+                    Text("LATER", fontSize = 10.sp)
                 }
                 TextButton(onClick = {
                     val name = "penkhata-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date())
@@ -1699,14 +1736,14 @@ fun BillsScreen() {
                         }
                     }
                 }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-                    Text("SAVE", fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    Text("SAVE", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }}
         }
         item {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text("BILLS", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(if(all.isEmpty()) "" else all.size.toString() + " bills", fontSize = 10.sp, color = Color.Gray)
+                Text(if(all.isEmpty()) "" else all.size.toString() + " bills", fontSize = 12.sp, color = Color.Gray)
             }
             if(!collapsed) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -1729,7 +1766,7 @@ fun BillsScreen() {
                     OutlinedButton(onClick = { period = id }, modifier = Modifier.padding(end = 6.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                        Text(label, fontSize = 11.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
                     }
                 }
             }
@@ -1742,10 +1779,10 @@ fun BillsScreen() {
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = includeCancelled, onCheckedChange = { includeCancelled = it })
-                Text("Cancelled", fontSize = 10.sp)
+                Text("Cancelled", fontSize = 12.sp)
                 Spacer(Modifier.width(12.dp))
                 Checkbox(checked = includeQuotes, onCheckedChange = { includeQuotes = it })
-                Text("Quotes", fontSize = 10.sp)
+                Text("Quotes", fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = {
                     val intent = createDocIntent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1773,32 +1810,32 @@ fun BillsScreen() {
                             Toast.makeText(ctx, if(ok) "Exported " + inPeriod.size + " bill(s)" else "Could not write the file", Toast.LENGTH_LONG).show()
                         }
                     }
-                }) { Text("EXPORT", fontSize = 9.sp) }
+                }) { Text("EXPORT", fontSize = 11.sp) }
             }
         }
 
         if(q.trim().length >= 2) {
-            item { Text(hits.size.toString() + " result(s)", fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp)) }
+            item { Text(hits.size.toString() + " result(s)", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp)) }
             items(hits.take(200), key = { it.ms }) { r -> BillRowView(r) { sheetFor = r.ms } }
         } else if(months.isEmpty()) {
-            item { Text("No bills yet.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp)) }
+            item { Text("No bills yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp)) }
         } else {
             items(monthRowsFlat.size) { idx ->
                 val (year, m) = monthRowsFlat[idx]
                 if(m == null) {
-                    Text(year, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
+                    Text(year, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                 } else {
                     val open = openMonth?.key == m.key
                     Row(Modifier.fillMaxWidth().clickable { openMonth = m }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if(open) "\u25be" else "\u25b8", fontSize = 12.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
+                        Text(if(open) "\u25be" else "\u25b8", fontSize = 14.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(m.label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text(m.bills.toString() + (if(m.bills == 1) " bill" else " bills"), fontSize = 9.sp, color = Color.Gray)
+                            Text(m.label, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(m.bills.toString() + (if(m.bills == 1) " bill" else " bills"), fontSize = 11.sp, color = Color.Gray)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("\u20b9" + inr(m.total), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            if(m.due > 0.5) Text("due \u20b9" + inr(m.due), fontSize = 9.sp, color = Color.Red)
+                            Text("\u20b9" + inr(m.total), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            if(m.due > 0.5) Text("due \u20b9" + inr(m.due), fontSize = 11.sp, color = Color.Red)
                         }
                     }
                     Divider(color = Color(0x18000000))
@@ -1813,16 +1850,16 @@ fun BillsScreen() {
 fun BillRowView(r: BillLite, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(r.inv.ifBlank { r.date }, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(r.buyer.ifBlank { "\u2014" } + "  \u00b7  " + r.date, fontSize = 9.sp, color = Color.Gray, maxLines = 1)
+            Text(r.inv.ifBlank { r.date }, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(r.buyer.ifBlank { "\u2014" } + "  \u00b7  " + r.date, fontSize = 11.sp, color = Color.Gray, maxLines = 1)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text("\u20b9" + inr(r.total), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("\u20b9" + inr(r.total), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Text(if(r.cancelled) "CANCELLED" else if(r.balance > 0.5) "DUE \u20b9" + inr(r.balance) else "PAID",
-                fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 color = if(r.cancelled) Color.Red else if(r.balance > 0.5) Color.Red else Color(0xFF2E7D32))
         }
-        Text("\u203a", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(start = 6.dp))
+        Text("\u203a", fontSize = 18.sp, color = Color.Gray, modifier = Modifier.padding(start = 6.dp))
     }
     Divider(color = Color(0x14000000))
 }
@@ -1851,13 +1888,13 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
         onDismissRequest = { confirmCancel = false },
         title = { Text("Cancel this bill?") },
         text = { Column {
-            Text((detail?.inv ?: "") + "  \u00b7  \u20b9" + inr(detail?.total ?: 0.0), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("The stock comes back, the number is voided, and the reason is kept.", fontSize = 10.sp, color = Color.Gray)
+            Text((detail?.inv ?: "") + "  \u00b7  \u20b9" + inr(detail?.total ?: 0.0), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("The stock comes back, the number is voided, and the reason is kept.", fontSize = 12.sp, color = Color.Gray)
             Spacer(Modifier.height(6.dp))
             listOf("Wrong entry", "Customer returned", "Duplicate bill", "Other").forEach { r ->
                 OutlinedButton(onClick = { reason = r }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(reason == r) Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text(r, fontSize = 10.sp, color = if(reason == r) Color.White else Color.Black)
+                    Text(r, fontSize = 12.sp, color = if(reason == r) Color.White else Color.Black)
                 }
             }
         } },
@@ -1877,36 +1914,36 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
             Column(Modifier.padding(14.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(detail?.inv ?: "Bill", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text((detail?.date ?: "") + "  \u00b7  " + (detail?.phone ?: ""), fontSize = 10.sp, color = Color.Gray)
+                        Text(detail?.inv ?: "Bill", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text((detail?.date ?: "") + "  \u00b7  " + (detail?.phone ?: ""), fontSize = 12.sp, color = Color.Gray)
                     }
                     TextButton(onClick = { onClose() }) { Text("CLOSE") }
                 }
-                Text(detail?.buyer ?: "", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(detail?.buyer ?: "", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Divider()
-                Text("ITEMS", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046), modifier = Modifier.padding(top = 6.dp))
+                Text("ITEMS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046), modifier = Modifier.padding(top = 6.dp))
                 detail?.items?.forEach { (desc, amt) ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
-                        Text(desc, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 2)
-                        Text("\u20b9" + inr(amt), fontSize = 10.sp)
+                        Text(desc, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 2)
+                        Text("\u20b9" + inr(amt), fontSize = 12.sp)
                     }
                 }
                 Divider(Modifier.padding(vertical = 6.dp))
-                Text("PAYMENT", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                Text("PAYMENT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 val d = detail
                 if(d != null) {
                     listOf("Cash" to d.cash, "UPI" to d.upi, "Card" to d.card).forEach { (lab, v) ->
                         if(v > 0.5) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                            Text(lab, fontSize = 10.sp, color = Color.Gray); Text("\u20b9" + inr(v), fontSize = 10.sp)
+                            Text(lab, fontSize = 12.sp, color = Color.Gray); Text("\u20b9" + inr(v), fontSize = 12.sp)
                         }
                     }
-                    if(d.finance.isNotBlank()) Text("Finance: " + d.finance, fontSize = 10.sp, color = Color.Gray)
+                    if(d.finance.isNotBlank()) Text("Finance: " + d.finance, fontSize = 12.sp, color = Color.Gray)
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween) {
-                        Text("Total", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text("\u20b9" + inr(d.total), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Total", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("\u20b9" + inr(d.total), fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
-                    if(d.balance > 0.5) Text("Due \u20b9" + inr(d.balance), fontSize = 11.sp, color = Color.Red, fontWeight = FontWeight.Bold)
+                    if(d.balance > 0.5) Text("Due \u20b9" + inr(d.balance), fontSize = 13.sp, color = Color.Red, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(10.dp))
                 Row {
@@ -1917,7 +1954,7 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
                             busy = false
                             if(f != null) openPdf(ctx, f) else Toast.makeText(ctx, "This bill has no stored item details, so it cannot be rebuilt", Toast.LENGTH_LONG).show()
                         }
-                    }, modifier = Modifier.weight(1f), enabled = !busy) { Text("VIEW", fontSize = 10.sp) }
+                    }, modifier = Modifier.weight(1f), enabled = !busy) { Text("VIEW", fontSize = 12.sp) }
                     Spacer(Modifier.width(6.dp))
                     OutlinedButton(onClick = {
                         scope.launch {
@@ -1926,12 +1963,12 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
                             busy = false
                             if(f != null) sharePdf(ctx, f) else Toast.makeText(ctx, "Nothing to share for this bill", Toast.LENGTH_LONG).show()
                         }
-                    }, modifier = Modifier.weight(1f), enabled = !busy) { Text("SHARE", fontSize = 10.sp) }
+                    }, modifier = Modifier.weight(1f), enabled = !busy) { Text("SHARE", fontSize = 12.sp) }
                 }
                 Spacer(Modifier.height(10.dp))
                 Divider()
-                TextButton(onClick = { confirmCancel = true }) { Text("CANCEL THIS BILL", color = Color.Red, fontSize = 10.sp) }
-                Text("Stock returns, the number is voided, and the reason is recorded.", fontSize = 8.sp, color = Color.Gray)
+                TextButton(onClick = { confirmCancel = true }) { Text("CANCEL THIS BILL", color = Color.Red, fontSize = 12.sp) }
+                Text("Stock returns, the number is voided, and the reason is recorded.", fontSize = 10.sp, color = Color.Gray)
                 Spacer(Modifier.height(30.dp))
             }
         }
@@ -1984,9 +2021,9 @@ fun SalesReportScreen() {
         item {
         Text("SALES REPORT", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 18.sp) }
-            Text(monthLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 18.sp) }
+            TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 20.sp) }
+            Text(monthLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 20.sp) }
         }
         Row(Modifier.fillMaxWidth()) {
             CrmTile("Units", units.toInt().toString(), Color(0xFF1A1A1A), Modifier.weight(1f))
@@ -2005,27 +2042,27 @@ fun SalesReportScreen() {
                 OutlinedButton(onClick = { tab = id }, modifier = Modifier.padding(end = 6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text(label, fontSize = 10.sp, color = if(on) Color.White else Color.Black)
+                    Text(label, fontSize = 12.sp, color = if(on) Color.White else Color.Black)
                 }
             }
         }
 
         }
-        if(rows.isEmpty() && dayRows.isEmpty()) item { Text("No sales in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray,
+        if(rows.isEmpty() && dayRows.isEmpty()) item { Text("No sales in " + monthLabel + ".", fontSize = 13.sp, color = Color.Gray,
             modifier = Modifier.padding(top = 12.dp)) }
 
         if(tab == "daily") days.forEach { (day, list) ->
             item {
                 Row(Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).padding(vertical = 5.dp, horizontal = 8.dp), Arrangement.SpaceBetween) {
-                    Text(day, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    Text(day, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                     Text(list.sumOf { it.units }.toInt().toString() + " units  \u00b7  \u20b9" + inr(list.sumOf { it.value }),
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 }
             }
             items(list.sortedByDescending { it.value }) { d ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 8.dp), Arrangement.SpaceBetween) {
-                    Text(d.brand, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text(d.units.toInt().toString() + "  \u00b7  \u20b9" + inr(d.value), fontSize = 10.sp)
+                    Text(d.brand, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(d.units.toInt().toString() + "  \u00b7  \u20b9" + inr(d.value), fontSize = 12.sp)
                 }
             }
         }
@@ -2034,14 +2071,14 @@ fun SalesReportScreen() {
             val v = l.sumOf { it.amount }
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text(b, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(l.sumOf { it.qty }.toInt().toString() + " units  \u00b7  \u20b9" + inr(v), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(b, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(l.sumOf { it.qty }.toInt().toString() + " units  \u00b7  \u20b9" + inr(v), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-                Text(if(value > 0) ((v * 100.0 / value).toInt()).toString() + "% of the month" else "", fontSize = 8.sp, color = Color.Gray)
+                Text(if(value > 0) ((v * 100.0 / value).toInt()).toString() + "% of the month" else "", fontSize = 10.sp, color = Color.Gray)
                 val bands = l.groupBy { bandOf(it.unitPrice) }
                 Text(PRICE_BANDS.filter { bands.containsKey(it.first) }
                     .joinToString("  ") { it.first + " " + bands[it.first]!!.sumOf { r -> r.qty }.toInt() },
-                    fontSize = 8.sp, color = Color(0xFF1565C0))
+                    fontSize = 10.sp, color = Color(0xFF1565C0))
             }
             Divider(color = Color(0x14000000))
         }
@@ -2049,10 +2086,10 @@ fun SalesReportScreen() {
         if(tab == "log") items(rows.sortedByDescending { it.ms }) { r ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(r.brand + "  " + r.model + (if(r.variant.isBlank()) "" else "  " + r.variant), fontSize = 10.sp, maxLines = 1)
-                    Text(r.day + "  \u00b7  " + r.inv, fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                    Text(r.brand + "  " + r.model + (if(r.variant.isBlank()) "" else "  " + r.variant), fontSize = 12.sp, maxLines = 1)
+                    Text(r.day + "  \u00b7  " + r.inv, fontSize = 10.sp, color = Color.Gray, maxLines = 1)
                 }
-                Text("\u20b9" + inr(r.amount), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("\u20b9" + inr(r.amount), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             Divider(color = Color(0x0F000000))
         }
@@ -2155,14 +2192,14 @@ fun SchemeScreen() {
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, { name = it }, label = { Text("Scheme name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 PickerField("Brand", brand, listOf("SAMSUNG","OPPO","VIVO","REALME","REDMI","MOTOROLA","APPLE","TECNO","INFINIX","NOKIA","LAVA","NOTHING","HAPIPOLA","MI","POCO","ONE PLUS","GOOGLE PIXEL"), { brand = it }, Modifier.fillMaxWidth(), allowNew = true)
-                Text("Type", fontSize = 10.sp, color = Color.Gray)
+                Text("Type", fontSize = 12.sp, color = Color.Gray)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     SCHEME_KINDS.forEach { (id, label) ->
                         val on = kind == id
                         OutlinedButton(onClick = { kind = id }, modifier = Modifier.padding(end = 4.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                            Text(label, fontSize = 8.sp, color = if(on) Color.White else Color.Black)
+                            Text(label, fontSize = 10.sp, color = if(on) Color.White else Color.Black)
                         }
                     }
                 }
@@ -2170,11 +2207,11 @@ fun SchemeScreen() {
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(modelScope, { modelScope = it }, label = { Text("Model name filter (blank = all of the brand)") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
-                Text("Model codes, as the scheme letter lists them", fontSize = 9.sp, color = Color.Gray)
+                Text("Model codes, as the scheme letter lists them", fontSize = 11.sp, color = Color.Gray)
                 OutlinedTextField(modelsTxt, { modelsTxt = it },
                     label = { Text("A576BF = 2885") }, modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp),
-                    placeholder = { Text("one per line:\nA576BF = 2885\nA576BG = 4327", fontSize = 10.sp) })
-                Text("Paste the letter's list here. Code = rupees per unit, one per line.", fontSize = 8.sp, color = Color.Gray)
+                    placeholder = { Text("one per line:\nA576BF = 2885\nA576BG = 4327", fontSize = 12.sp) })
+                Text("Paste the letter's list here. Code = rupees per unit, one per line.", fontSize = 10.sp, color = Color.Gray)
                 Row(Modifier.fillMaxWidth()) {
                     OutlinedTextField(fromTxt, { fromTxt = it }, label = { Text("From dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
                     Spacer(Modifier.width(5.dp))
@@ -2182,11 +2219,11 @@ fun SchemeScreen() {
                 }
                 when(kind) {
                     "SLAB" -> {
-                        Text("Slabs, as from-to=rupees per unit", fontSize = 9.sp, color = Color.Gray)
+                        Text("Slabs, as from-to=rupees per unit", fontSize = 11.sp, color = Color.Gray)
                         OutlinedTextField(slab1, { slab1 = it }, label = { Text("e.g. 1-3=100") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                         OutlinedTextField(slab2, { slab2 = it }, label = { Text("e.g. 4-6=400") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                         OutlinedTextField(slab3, { slab3 = it }, label = { Text("e.g. 7-999=700") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                        Text("The achieved slab rate applies to every unit sold in the period.", fontSize = 8.sp, color = Color.Gray)
+                        Text("The achieved slab rate applies to every unit sold in the period.", fontSize = 10.sp, color = Color.Gray)
                     }
                     "TARGET" -> {
                         Row(Modifier.fillMaxWidth()) {
@@ -2203,13 +2240,13 @@ fun SchemeScreen() {
                         label = { Text("Dealer pays \u20b9/unit") }, modifier = Modifier.weight(1f), singleLine = true)
                     Spacer(Modifier.width(5.dp))
                     OutlinedButton(onClick = { settleBy = if(settleBy == "Credit note") "Cash" else "Credit note" }, modifier = Modifier.weight(1f)) {
-                        Text(settleBy, fontSize = 9.sp)
+                        Text(settleBy, fontSize = 11.sp)
                     }
                 }
-                Text("Dealer share comes out of your margin - the brand does not pay it.", fontSize = 8.sp, color = Color(0xFFB26A00))
+                Text("Dealer share comes out of your margin - the brand does not pay it.", fontSize = 10.sp, color = Color(0xFFB26A00))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = needsImei, onCheckedChange = { needsImei = it })
-                    Text("Needs the IMEI uploaded in the period", fontSize = 9.sp)
+                    Text("Needs the IMEI uploaded in the period", fontSize = 11.sp)
                 }
                 OutlinedTextField(noCombine, { noCombine = it }, label = { Text("Cannot combine with (e.g. BCB, EMI)") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -2258,7 +2295,7 @@ fun SchemeScreen() {
             onDismissRequest = { showDrop = false },
             title = { Text("Price protection") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("A price cut on stock you were already holding.", fontSize = 9.sp, color = Color.Gray)
+                Text("A price cut on stock you were already holding.", fontSize = 11.sp, color = Color.Gray)
                 PickerField("SKU", skuTxt, skuList, { skuTxt = it }, Modifier.fillMaxWidth(), allowNew = false)
                 OutlinedTextField(modelTxt, { modelTxt = it }, label = { Text("Model (for the claim)") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -2272,11 +2309,11 @@ fun SchemeScreen() {
                 OutlinedTextField(dateTxt, { dateTxt = it }, label = { Text("Price fell on (dd-mm-yyyy)") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Spacer(Modifier.height(6.dp))
-                Text("Held on that day: " + held.toInt() + " unit(s)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Held on that day: " + held.toInt() + " unit(s)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text("Claim = " + held.toInt() + " \u00d7 \u20b9" + inr(dropAmt) + " = \u20b9" + inr(held * dropAmt),
-                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
                 if(held <= 0.0) Text("No stock of this SKU was in the shop that day, or none was received through a GRN.",
-                    fontSize = 8.sp, color = Color(0xFFB26A00))
+                    fontSize = 10.sp, color = Color(0xFFB26A00))
             } },
             confirmButton = { TextButton(onClick = {
                 if(skuTxt.isBlank() || atMs == 0L) { Toast.makeText(ctx, "Pick a SKU and a date", Toast.LENGTH_SHORT).show(); return@TextButton }
@@ -2303,50 +2340,50 @@ fun SchemeScreen() {
                 Text((if(detail.brand.isBlank()) "All brands" else detail.brand) + "  \u00b7  " +
                      SimpleDateFormat("dd-MMM", Locale.ENGLISH).format(Date(detail.fromMs)) + " to " +
                      (if(detail.toMs == Long.MAX_VALUE) "open" else SimpleDateFormat("dd-MMM", Locale.ENGLISH).format(Date(detail.toMs))),
-                    fontSize = 9.sp, color = Color.Gray)
+                    fontSize = 11.sp, color = Color.Gray)
                 Spacer(Modifier.height(8.dp))
-                Text("Sold in scope: " + p.units.toInt() + " unit(s)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(p.slabLabel, fontSize = 10.sp, color = Color(0xFF1565C0))
-                if(p.nextLabel.isNotBlank()) Text(p.nextLabel, fontSize = 10.sp, color = Color(0xFFB26A00))
+                Text("Sold in scope: " + p.units.toInt() + " unit(s)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(p.slabLabel, fontSize = 12.sp, color = Color(0xFF1565C0))
+                if(p.nextLabel.isNotBlank()) Text(p.nextLabel, fontSize = 12.sp, color = Color(0xFFB26A00))
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text("Earned from the brand", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("\u20b9" + inr(p.earned), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                    Text("Earned from the brand", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("\u20b9" + inr(p.earned), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
                 }
                 if(detail.dealerShare > 0.5) {
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                        Text("You pay (dealer share)", fontSize = 10.sp, color = Color(0xFFB26A00))
-                        Text("\u20b9" + inr(detail.dealerShare * p.units), fontSize = 10.sp, color = Color(0xFFB26A00))
+                        Text("You pay (dealer share)", fontSize = 12.sp, color = Color(0xFFB26A00))
+                        Text("\u20b9" + inr(detail.dealerShare * p.units), fontSize = 12.sp, color = Color(0xFFB26A00))
                     }
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                        Text("Customer benefit", fontSize = 10.sp)
-                        Text("\u20b9" + inr(p.earned + detail.dealerShare * p.units), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("Customer benefit", fontSize = 12.sp)
+                        Text("\u20b9" + inr(p.earned + detail.dealerShare * p.units), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("Settled by " + detail.settleBy.toLowerCase() + (if(detail.needsImei) "  \u00b7  needs IMEI upload" else "") +
                      (if(detail.noCombine.isNotBlank()) "  \u00b7  not with " + detail.noCombine else ""),
-                    fontSize = 8.sp, color = Color.Gray)
+                    fontSize = 10.sp, color = Color.Gray)
                 if(detail.models.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
-                    Text("Model codes", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Model codes", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     detail.models.take(8).forEach { m ->
                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                            Text(m.modelCode, fontSize = 9.sp); Text("\u20b9" + inr(m.perUnit) + "/unit", fontSize = 9.sp)
+                            Text(m.modelCode, fontSize = 11.sp); Text("\u20b9" + inr(m.perUnit) + "/unit", fontSize = 11.sp)
                         }
                     }
-                    if(detail.models.size > 8) Text("and " + (detail.models.size - 8) + " more", fontSize = 8.sp, color = Color.Gray)
+                    if(detail.models.size > 8) Text("and " + (detail.models.size - 8) + " more", fontSize = 10.sp, color = Color.Gray)
                 }
                 if(detail.claimedAmt > 0.5) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text("Claimed", fontSize = 10.sp, color = Color.Gray)
-                    Text("\u20b9" + inr(detail.claimedAmt), fontSize = 10.sp)
+                    Text("Claimed", fontSize = 12.sp, color = Color.Gray)
+                    Text("\u20b9" + inr(detail.claimedAmt), fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 // the claim list: one row per unit, with the IMEI that has to be uploaded
                 var claims by remember(detail.id) { mutableStateOf(loadClaims(ctx, detail.id)) }
                 var building by remember(detail.id) { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text("Claim list", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("Claim list", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     TextButton(onClick = {
                         scope.launch {
                             building = true
@@ -2354,12 +2391,12 @@ fun SchemeScreen() {
                             claims = withContext(Dispatchers.IO) { loadClaims(ctx, detail.id) }
                             building = false
                         }
-                    }) { Text(if(building) "BUILDING..." else if(claims.isEmpty()) "BUILD LIST" else "REBUILD", fontSize = 9.sp) }
+                    }) { Text(if(building) "BUILDING..." else if(claims.isEmpty()) "BUILD LIST" else "REBUILD", fontSize = 11.sp) }
                 }
                 if(claims.isNotEmpty()) {
                     Text(claims.size.toString() + " unit(s)  \u00b7  \u20b9" + inr(claims.sumOf { it.amount }) +
                          "  \u00b7  " + claims.count { it.status == "ELIGIBLE" } + " awaiting upload",
-                        fontSize = 9.sp, color = Color.Gray)
+                        fontSize = 11.sp, color = Color.Gray)
                     claims.take(12).forEach { cl ->
                         Row(Modifier.fillMaxWidth().clickable {
                             val next = when(cl.status) { "ELIGIBLE" -> "UPLOADED"; "UPLOADED" -> "CLAIMED"; "CLAIMED" -> "SETTLED"; else -> "ELIGIBLE" }
@@ -2369,31 +2406,31 @@ fun SchemeScreen() {
                             }
                         }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text((if(cl.imei.isBlank()) "no IMEI" else cl.imei) + "  \u00b7  " + cl.day, fontSize = 9.sp, maxLines = 1)
-                                Text(cl.inv + (if(cl.modelCode.isNotBlank()) "  \u00b7  " + cl.modelCode else ""), fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                                Text((if(cl.imei.isBlank()) "no IMEI" else cl.imei) + "  \u00b7  " + cl.day, fontSize = 11.sp, maxLines = 1)
+                                Text(cl.inv + (if(cl.modelCode.isNotBlank()) "  \u00b7  " + cl.modelCode else ""), fontSize = 10.sp, color = Color.Gray, maxLines = 1)
                             }
-                            Text("\u20b9" + inr(cl.amount), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("\u20b9" + inr(cl.amount), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             TextButton(onClick = { openBillMs = cl.billMs },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 3.dp, vertical = 0.dp)) {
-                                Text("BILL \u203a", fontSize = 7.sp)
+                                Text("BILL \u203a", fontSize = 9.sp)
                             }
-                            Text(cl.status, fontSize = 7.sp, fontWeight = FontWeight.Bold,
+                            Text(cl.status, fontSize = 9.sp, fontWeight = FontWeight.Bold,
                                 color = when(cl.status) { "SETTLED" -> Color(0xFF2E7D32); "CLAIMED" -> Color(0xFF1565C0);
                                     "UPLOADED" -> Color(0xFFB26A00); else -> Color.Red },
                                 modifier = Modifier.padding(start = 6.dp))
                         }
                     }
-                    if(claims.size > 12) Text("and " + (claims.size - 12) + " more", fontSize = 8.sp, color = Color.Gray)
-                    Text("Tap a row to move it along: eligible, uploaded, claimed, settled.", fontSize = 8.sp, color = Color.Gray)
+                    if(claims.size > 12) Text("and " + (claims.size - 12) + " more", fontSize = 10.sp, color = Color.Gray)
+                    Text("Tap a row to move it along: eligible, uploaded, claimed, settled.", fontSize = 10.sp, color = Color.Gray)
                 } else {
                     Text("Build the list to see every unit sold inside this scheme, with the IMEI to upload.",
-                        fontSize = 8.sp, color = Color.Gray)
+                        fontSize = 10.sp, color = Color.Gray)
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(claimedTxt, { claimedTxt = it.filter { c -> c.isDigit() || c == '.' } },
                     label = { Text("Claimed so far \u20b9") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                Text("What the brand has credited, or what you have filed.", fontSize = 8.sp, color = Color.Gray)
+                Text("What the brand has credited, or what you have filed.", fontSize = 10.sp, color = Color.Gray)
             } },
             confirmButton = { TextButton(onClick = {
                 scope.launch {
@@ -2410,9 +2447,9 @@ fun SchemeScreen() {
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("SCHEMES", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Button(onClick = { editing = null; showForm = true }) { Text("+ ADD", fontSize = 10.sp) }
+            Button(onClick = { editing = null; showForm = true }) { Text("+ ADD", fontSize = 12.sp) }
         }
-        Text("What the brands owe you, and how close you are.", fontSize = 10.sp, color = Color.Gray)
+        Text("What the brands owe you, and how close you are.", fontSize = 12.sp, color = Color.Gray)
 
         val earned = schemes.sumOf { schemeProgress(sales, it).earned }
         val unclaimed = schemes.filter { it.claimedAmt <= 0.5 }.sumOf { schemeProgress(sales, it).earned }
@@ -2431,45 +2468,45 @@ fun SchemeScreen() {
             Card(Modifier.fillMaxWidth().padding(top = 8.dp)) { Row(Modifier.padding(10.dp)) {
                 Text("\u26a0 " + awaiting + " unit(s) eligible and not yet uploaded to the brand portal. " +
                      "An IMEI uploaded after the scheme period earns nothing.",
-                    fontSize = 9.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold)
+                    fontSize = 11.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold)
             }}
         }
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("PRICE PROTECTION", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046), modifier = Modifier.weight(1f))
-            TextButton(onClick = { showDrop = true }) { Text("+ ADD", fontSize = 9.sp) }
+            Text("PRICE PROTECTION", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046), modifier = Modifier.weight(1f))
+            TextButton(onClick = { showDrop = true }) { Text("+ ADD", fontSize = 11.sp) }
         }
         if(drops.isEmpty()) Text("A price cut on stock you were holding. Add one and the app counts the units.",
-            fontSize = 9.sp, color = Color.Gray)
+            fontSize = 11.sp, color = Color.Gray)
         drops.forEach { d ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(d.sku + (if(d.model.isNotBlank()) "  \u00b7  " + d.model else ""), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(d.sku + (if(d.model.isNotBlank()) "  \u00b7  " + d.model else ""), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(d.effectiveMs)) + "  \u00b7  " +
-                         d.heldUnits.toInt() + " held  \u00b7  \u20b9" + inr(d.oldDp - d.newDp) + " drop", fontSize = 8.sp, color = Color.Gray)
+                         d.heldUnits.toInt() + " held  \u00b7  \u20b9" + inr(d.oldDp - d.newDp) + " drop", fontSize = 10.sp, color = Color.Gray)
                 }
-                Text("\u20b9" + inr(d.claimAmt), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                Text("\u20b9" + inr(d.claimAmt), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
             }
             Divider(color = Color(0x14000000))
         }
         if(schemes.isEmpty()) {
-            Text("No schemes yet.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+            Text("No schemes yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
             Text("Add one when a brand announces an offer: the plan number, the period, the model codes and the payout per unit. " +
                  "The app then counts your sales against it and tells you which IMEIs still need uploading.",
-                fontSize = 9.sp, color = Color.Gray)
+                fontSize = 11.sp, color = Color.Gray)
             Text("Add the slab or target scheme the brand gave you, and the app counts your sales against it.",
-                fontSize = 10.sp, color = Color.Gray)
+                fontSize = 12.sp, color = Color.Gray)
         }
         schemes.forEach { sc ->
             val p = schemeProgress(sales, sc)
             Column(Modifier.fillMaxWidth().clickable { editing = sc }.padding(vertical = 8.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text(sc.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text("\u20b9" + inr(p.earned), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                    Text(sc.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text("\u20b9" + inr(p.earned), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
                 }
                 Text((if(sc.planNo.isNotBlank()) sc.planNo + "  \u00b7  " else "") + (if(sc.brand.isBlank()) "All brands" else sc.brand) +
                      "  \u00b7  " + p.units.toInt() + " unit(s)  \u00b7  " + p.slabLabel,
-                    fontSize = 9.sp, color = Color.Gray, maxLines = 2)
-                if(p.nextLabel.isNotBlank()) Text(p.nextLabel, fontSize = 9.sp, color = Color(0xFFB26A00))
+                    fontSize = 11.sp, color = Color.Gray, maxLines = 2)
+                if(p.nextLabel.isNotBlank()) Text(p.nextLabel, fontSize = 11.sp, color = Color(0xFFB26A00))
             }
             Divider(color = Color(0x14000000))
         }
@@ -2506,9 +2543,9 @@ fun MarginScreen() {
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("MARGIN", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 18.sp) }
-            Text(monthLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 18.sp) }
+            TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 20.sp) }
+            Text(monthLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 20.sp) }
         }
 
         Row(Modifier.fillMaxWidth()) {
@@ -2542,35 +2579,35 @@ fun MarginScreen() {
             Divider(Modifier.padding(vertical = 4.dp))
             row("True margin", report.net, true, if(report.net < 0) Color.Red else Color(0xFF2E7D32))
             if(report.sales > 0) Text("That is " + String.format("%.1f", report.net * 100.0 / report.sales) + "% of sales.",
-                fontSize = 9.sp, color = Color.Gray)
+                fontSize = 11.sp, color = Color.Gray)
         }}
 
         if(report.noCost > 0) Card(Modifier.fillMaxWidth().padding(top = 8.dp)) { Row(Modifier.padding(10.dp)) {
             Text("\\u26a0 " + report.noCost + " of " + report.bills + " bills carry no cost, so their margin shows as 100%. " +
                  "Imported history has no purchase price - set it on the stock, or read this report only for bills made here.",
-                fontSize = 9.sp, color = Color(0xFFB26A00))
+                fontSize = 11.sp, color = Color(0xFFB26A00))
         }}
         if(report.awaiting > 0.5) Text("\\u20b9" + inr(report.awaiting) + " still awaited from lenders - not counted as margin yet.",
-            fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+            fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
 
-        Text("BY BRAND", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046), modifier = Modifier.padding(top = 12.dp))
+        Text("BY BRAND", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046), modifier = Modifier.padding(top = 12.dp))
         // a brand opens its bills, so the number can be checked against the paper
         report.lines.forEach { l ->
             val open = openBrand == l.brand
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { openBrand = if(open) "" else l.brand },
                     Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text((if(open) "\u25be " else "\u25b8 ") + l.brand, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("\u20b9" + inr(l.sales), fontSize = 11.sp)
+                    Text((if(open) "\u25be " else "\u25b8 ") + l.brand, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("\u20b9" + inr(l.sales), fontSize = 13.sp)
                 }
                 Text("cost \u20b9" + inr(l.cogs) + (if(l.scheme > 0.5) "  \u00b7  scheme +\u20b9" + inr(l.scheme) else "") +
                      (if(l.dealerShare > 0.5) "  \u00b7  dealer \u2212\u20b9" + inr(l.dealerShare) else "") +
                      (if(l.subsidy > 0.5) "  \u00b7  subsidy \u2212\u20b9" + inr(l.subsidy) else ""),
-                    fontSize = 8.sp, color = Color.Gray)
+                    fontSize = 10.sp, color = Color.Gray)
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     Text("margin \u20b9" + inr(l.net) + (if(l.sales > 0) "  (" + String.format("%.1f", l.net * 100.0 / l.sales) + "%)" else ""),
-                        fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if(l.net < 0) Color.Red else Color(0xFF2E7D32))
-                    Text("gross \u20b9" + inr(l.gross), fontSize = 9.sp, color = Color.Gray)
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if(l.net < 0) Color.Red else Color(0xFF2E7D32))
+                    Text("gross \u20b9" + inr(l.gross), fontSize = 11.sp, color = Color.Gray)
                 }
                 if(open) {
                     Spacer(Modifier.height(4.dp))
@@ -2578,20 +2615,20 @@ fun MarginScreen() {
                         Row(Modifier.fillMaxWidth().clickable { openBill = b.ms }.padding(vertical = 2.dp),
                             Arrangement.SpaceBetween, Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(b.inv, fontSize = 9.sp, maxLines = 1)
-                                Text(b.day + "  \u00b7  \u20b9" + inr(b.sales), fontSize = 8.sp, color = Color.Gray)
+                                Text(b.inv, fontSize = 11.sp, maxLines = 1)
+                                Text(b.day + "  \u00b7  \u20b9" + inr(b.sales), fontSize = 10.sp, color = Color.Gray)
                             }
-                            Text("margin \u20b9" + inr(b.margin), fontSize = 8.sp,
+                            Text("margin \u20b9" + inr(b.margin), fontSize = 10.sp,
                                 color = if(b.margin < 0) Color.Red else Color(0xFF2E7D32))
-                            Text("  \u203a", fontSize = 10.sp, color = Color.Gray)
+                            Text("  \u203a", fontSize = 12.sp, color = Color.Gray)
                         }
                     }
-                    if(l.bills.size > 30) Text("and " + (l.bills.size - 30) + " more in this month", fontSize = 8.sp, color = Color.Gray)
+                    if(l.bills.size > 30) Text("and " + (l.bills.size - 30) + " more in this month", fontSize = 10.sp, color = Color.Gray)
                 }
             }
             Divider(color = Color(0x14000000))
         }
-        if(report.lines.isEmpty()) Text("No bills in " + monthLabel + ". Step back a month, or make a bill and this fills itself.", fontSize = 11.sp, color = Color.Gray,
+        if(report.lines.isEmpty()) Text("No bills in " + monthLabel + ". Step back a month, or make a bill and this fills itself.", fontSize = 13.sp, color = Color.Gray,
             modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(40.dp))
     }
@@ -2623,12 +2660,12 @@ fun GstScreen() {
         item {
             Text("GST RETURNS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 18.sp) }
-                Text(monthLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 18.sp) }
+                TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 20.sp) }
+                Text(monthLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { if(monthOffset < 0) monthOffset += 1 }) { Text("\u203a", fontSize = 20.sp) }
             }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text("GSTR-1 SUMMARY", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                Text("GSTR-1 SUMMARY", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 val row: @Composable (String, String, Boolean, Color) -> Unit = { k, v, bold, col ->
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                         Text(k, fontSize = if(bold) 11.sp else 10.sp, fontWeight = if(bold) FontWeight.Bold else FontWeight.Normal)
@@ -2646,31 +2683,31 @@ fun GstScreen() {
                 row("Total", "\u20b9" + fmt(g.total), true, Color(0xFF1A1A1A))
             }}
             if(g.count == 0) {
-                Text("No bills in " + monthLabel + ".", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp))
-                Text("Step back a month, or make a bill and this fills itself.", fontSize = 9.sp, color = Color.Gray)
+                Text("No bills in " + monthLabel + ".", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp))
+                Text("Step back a month, or make a bill and this fills itself.", fontSize = 11.sp, color = Color.Gray)
             }
             if(g.cancelled > 0) {
                 Text("\u26a0 " + g.cancelled + " cancelled bill(s) are left out of this return.",
-                    fontSize = 9.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 6.dp))
+                    fontSize = 11.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 6.dp))
                 Text("A bill already filed needs a credit note, not a cancellation. That is not built yet - tell your CA.",
-                    fontSize = 8.sp, color = Color.Gray)
+                    fontSize = 10.sp, color = Color.Gray)
             }
         }
 
         if(g.b2b.isNotEmpty()) item {
             Spacer(Modifier.height(10.dp))
-            Text("B2B - WITH THE BUYER'S GSTIN", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-            Text("GSTIN \u00b7 invoice \u00b7 date \u00b7 place of supply \u00b7 taxable \u00b7 tax", fontSize = 8.sp, color = Color.Gray)
+            Text("B2B - WITH THE BUYER'S GSTIN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            Text("GSTIN \u00b7 invoice \u00b7 date \u00b7 place of supply \u00b7 taxable \u00b7 tax", fontSize = 10.sp, color = Color.Gray)
         }
         items(g.b2b.take(80)) { b ->
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text(b.gstin, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(b.inv + "  \u00b7  " + b.day + "  \u00b7  POS " + b.state.ifBlank { "-" }, fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                    Text(b.gstin, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(b.inv + "  \u00b7  " + b.day + "  \u00b7  POS " + b.state.ifBlank { "-" }, fontSize = 10.sp, color = Color.Gray, maxLines = 1)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("\u20b9" + inr(b.taxable), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("tax " + inr(b.cgst + b.sgst + b.igst), fontSize = 8.sp, color = Color.Gray)
+                    Text("\u20b9" + inr(b.taxable), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("tax " + inr(b.cgst + b.sgst + b.igst), fontSize = 10.sp, color = Color.Gray)
                 }
             }
             Divider(color = Color(0x10000000))
@@ -2678,13 +2715,13 @@ fun GstScreen() {
 
         if(g.hsn.isNotEmpty()) item {
             Spacer(Modifier.height(10.dp))
-            Text("HSN SUMMARY (TABLE 12)", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-            Text("HSN \u00b7 quantity \u00b7 taxable \u00b7 tax", fontSize = 8.sp, color = Color.Gray)
+            Text("HSN SUMMARY (TABLE 12)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            Text("HSN \u00b7 quantity \u00b7 taxable \u00b7 tax", fontSize = 10.sp, color = Color.Gray)
         }
         items(g.hsn.take(40)) { (code, taxable, tax) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
-                Text(code, fontSize = 9.sp)
-                Text(inr(taxable) + "  \u00b7  tax " + inr(tax), fontSize = 9.sp, color = Color.Gray)
+                Text(code, fontSize = 11.sp)
+                Text(inr(taxable) + "  \u00b7  tax " + inr(tax), fontSize = 11.sp, color = Color.Gray)
             }
         }
 
@@ -2732,7 +2769,7 @@ fun GstScreen() {
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text("EXPORT GSTR-1") }
             Text("Give this to your CA. It is the working, not the portal upload file.",
-                fontSize = 8.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+                fontSize = 10.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(40.dp))
         }
     }
@@ -2755,7 +2792,7 @@ fun PriceListScreen() {
         item {
             Text("PRICE LIST", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("Import the sheet a brand sends. It sets DP, MOP and the landing price for cash, card and finance on each model code.",
-                fontSize = 9.sp, color = Color.Gray)
+                fontSize = 11.sp, color = Color.Gray)
             Spacer(Modifier.height(8.dp))
             Button(onClick = {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -2772,10 +2809,10 @@ fun PriceListScreen() {
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text(if(busy) "READING..." else "CHOOSE A PRICE LIST") }
             Spacer(Modifier.height(6.dp))
-            Text(priced.size.toString() + " product(s) already carry a price.", fontSize = 9.sp, color = Color.Gray)
+            Text(priced.size.toString() + " product(s) already carry a price.", fontSize = 11.sp, color = Color.Gray)
             if(done.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(done, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                Text(done, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
             }
         }
 
@@ -2784,30 +2821,30 @@ fun PriceListScreen() {
             item {
                 Spacer(Modifier.height(10.dp))
                 if(p.error.isNotBlank()) {
-                    Text(p.error, fontSize = 10.sp, color = Color.Red)
+                    Text(p.error, fontSize = 12.sp, color = Color.Red)
                 } else {
                     Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) {
-                        Text("FOUND IN THE SHEET", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Priced rows", fontSize = 10.sp); Text(p.rows.size.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        Text("FOUND IN THE SHEET", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Priced rows", fontSize = 12.sp); Text(p.rows.size.toString(), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         if(p.noCode > 0) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                            Text("Rows without a model code", fontSize = 10.sp); Text(p.noCode.toString(), fontSize = 10.sp, color = Color(0xFFB26A00))
+                            Text("Rows without a model code", fontSize = 12.sp); Text(p.noCode.toString(), fontSize = 12.sp, color = Color(0xFFB26A00))
                         }
                         Text("These match a product by its model code. Products without a code are matched by name, and anything unmatched can be created.",
-                            fontSize = 8.sp, color = Color.Gray)
+                            fontSize = 10.sp, color = Color.Gray)
                     }}
                     Spacer(Modifier.height(8.dp))
-                    Text("First five rows", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    Text("First five rows", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                     p.rows.take(5).forEach { r ->
                         Text(r.modelCode + (if(r.modelName.isBlank()) "" else "  \u00b7  " + r.modelName) +
                              "   DP " + inr(r.dp) + "  MOP " + inr(r.mop) +
                              (if(r.card > 0) "  card " + inr(r.card) else ""),
-                            fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                            fontSize = 10.sp, color = Color.Gray, maxLines = 1)
                     }
                     Spacer(Modifier.height(8.dp))
                     PickerField("Brand for new products", brand, brands, { brand = it }, Modifier.fillMaxWidth(), allowNew = true)
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = createMissing, onCheckedChange = { createMissing = it })
-                        Text("Create a product for codes I do not have yet", fontSize = 9.sp)
+                        Text("Create a product for codes I do not have yet", fontSize = 11.sp)
                     }
                     Button(onClick = {
                         busy = true
@@ -2827,14 +2864,14 @@ fun PriceListScreen() {
 
         if(priced.isNotEmpty()) item {
             Spacer(Modifier.height(12.dp))
-            Text("PRICES IN THE APP", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
-            Text("SKU \u00b7 DP \u00b7 MOP \u00b7 cash \u00b7 card \u00b7 finance", fontSize = 8.sp, color = Color.Gray)
+            Text("PRICES IN THE APP", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            Text("SKU \u00b7 DP \u00b7 MOP \u00b7 cash \u00b7 card \u00b7 finance", fontSize = 10.sp, color = Color.Gray)
         }
         items(priced.take(60)) { (sku, v) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
-                Text(sku, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(sku, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
                 Text(inr(v[0]) + " \u00b7 " + inr(v[1]) + (if(v[3] > 0) " \u00b7 " + inr(v[3]) else ""),
-                    fontSize = 8.sp, color = Color.Gray)
+                    fontSize = 10.sp, color = Color.Gray)
             }
         }
         item { Spacer(Modifier.height(40.dp)) }
@@ -2866,44 +2903,44 @@ fun SupplierPayScreen() {
             title = { Text(d.distributor) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Outstanding \u20b9" + inr(d.outstanding) + (if(d.unapplied > 0.5) "  \u00b7  \u20b9" + inr(d.unapplied) + " unapplied" else ""),
-                    fontSize = 10.sp, color = Color.Gray)
+                    fontSize = 12.sp, color = Color.Gray)
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { onAccount = false }, modifier = Modifier.weight(1f).padding(end = 4.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(!onAccount) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text("ONE CHALLAN", fontSize = 9.sp, color = if(!onAccount) Color.White else Color.Black)
+                        Text("ONE CHALLAN", fontSize = 11.sp, color = if(!onAccount) Color.White else Color.Black)
                     }
                     OutlinedButton(onClick = { onAccount = true }, modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(onAccount) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text("LUMP SUM", fontSize = 9.sp, color = if(onAccount) Color.White else Color.Black)
+                        Text("LUMP SUM", fontSize = 11.sp, color = if(onAccount) Color.White else Color.Black)
                     }
                 }
                 if(!onAccount) {
-                    Text("Which challan", fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+                    Text("Which challan", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
                     grns.take(12).forEach { (id, label) ->
                         val on = grnId == id
                         OutlinedButton(onClick = { grnId = id }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF1565C0) else Color.Transparent)) {
-                            Text(label, fontSize = 9.sp, color = if(on) Color.White else Color.Black, maxLines = 1)
+                            Text(label, fontSize = 11.sp, color = if(on) Color.White else Color.Black, maxLines = 1)
                         }
                     }
                 } else {
                     Text("A lump sum sits on the distributor's account until you apply it to a challan.",
-                        fontSize = 8.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
+                        fontSize = 10.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
                 }
                 OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() || c == '.' } },
                     label = { Text("Amount \u20b9") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Row(Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { mode = if(mode == "NEFT") "CASH" else if(mode == "CASH") "UPI" else "NEFT" },
-                        modifier = Modifier.weight(1f)) { Text(mode, fontSize = 10.sp) }
+                        modifier = Modifier.weight(1f)) { Text(mode, fontSize = 12.sp) }
                     Spacer(Modifier.width(5.dp))
                     OutlinedTextField(ref, { ref = it }, label = { Text("UTR / Ref") }, modifier = Modifier.weight(1.4f), singleLine = true)
                 }
                 val amt = amount.toDoubleOrNull() ?: 0.0
                 if(amt > d.outstanding + 0.5 && !onAccount) Text(
                     "\u26a0 more than the outstanding - the rest will sit as unapplied",
-                    fontSize = 8.sp, color = Color(0xFFB26A00))
+                    fontSize = 10.sp, color = Color(0xFFB26A00))
             } },
             confirmButton = { TextButton(onClick = {
                 val amt = amount.toDoubleOrNull() ?: 0.0
@@ -2924,28 +2961,28 @@ fun SupplierPayScreen() {
         item {
             Text("SUPPLIER PAYMENTS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("\u20b9" + inr(totalDue) + " owed to " + dues.count { it.outstanding > 0.5 } + " distributor(s)",
-                fontSize = 10.sp, color = if(totalDue > 0.5) Color.Red else Color.Gray)
+                fontSize = 12.sp, color = if(totalDue > 0.5) Color.Red else Color.Gray)
             Spacer(Modifier.height(8.dp))
         }
         if(dues.isEmpty()) item {
-            Text("No challans yet.", fontSize = 11.sp, color = Color.Gray)
+            Text("No challans yet.", fontSize = 13.sp, color = Color.Gray)
             Text("Dues appear the moment you receive stock: Stock \u2192 Received \u2192 a GRN against a distributor's challan. " +
                  "Until then there is nothing owed and nothing to pay.",
-                fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
+                fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
         }
         items(dues, key = { it.distributor }) { d ->
             Row(Modifier.fillMaxWidth().clickable { paying = d }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(d.distributor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(d.distributor, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     Text(d.grns.toString() + " challan(s)  \u00b7  billed \u20b9" + inr(d.billed) +
                          (if(d.unapplied > 0.5) "  \u00b7  \u20b9" + inr(d.unapplied) + " unapplied" else ""),
-                        fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                        fontSize = 10.sp, color = Color.Gray, maxLines = 1)
                     if(d.oldestMs > 0) Text(d.ageDays.toString() + " days since the oldest challan" +
                         (if(d.overdue) "  \u00b7  past " + d.creditDays + " days" else ""),
-                        fontSize = 8.sp, color = if(d.overdue) Color.Red else Color.Gray)
-                    if(d.overLimit) Text("\u26a0 over the credit limit of \u20b9" + inr(d.creditLimit), fontSize = 8.sp, color = Color(0xFFB26A00))
+                        fontSize = 10.sp, color = if(d.overdue) Color.Red else Color.Gray)
+                    if(d.overLimit) Text("\u26a0 over the credit limit of \u20b9" + inr(d.creditLimit), fontSize = 10.sp, color = Color(0xFFB26A00))
                 }
-                Text("\u20b9" + inr(d.outstanding), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                Text("\u20b9" + inr(d.outstanding), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     color = if(d.outstanding > 0.5) Color.Red else Color(0xFF2E7D32))
             }
             Divider(color = Color(0x14000000))
@@ -2980,12 +3017,12 @@ fun ImportScreen() {
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("IMPORT", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("Bring a sales register from another billing system, so the shop starts with history instead of an empty screen.",
-            fontSize = 10.sp, color = Color.Gray)
+            fontSize = 12.sp, color = Color.Gray)
 
         Card(Modifier.padding(vertical = 8.dp)) { Column(Modifier.padding(12.dp)) {
-            Text("1. Choose the file", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("1. Choose the file", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text("An .xlsx with a Bill Number column. Nothing is written until you press IMPORT.",
-                fontSize = 9.sp, color = Color.Gray)
+                fontSize = 11.sp, color = Color.Gray)
             Spacer(Modifier.height(6.dp))
             Button(onClick = {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -3008,27 +3045,27 @@ fun ImportScreen() {
                     }
                 }
             }, enabled = !busy) { Text("PICK A FILE") }
-            if(fileName.isNotBlank()) Text(fileName, fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+            if(fileName.isNotBlank()) Text(fileName, fontSize = 10.sp, color = Color.Gray, maxLines = 1)
         }}
 
         val p = plan
         if(p != null && p.error.isNotBlank()) {
             Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Column(Modifier.padding(12.dp)) {
-                Text("That file cannot be imported", fontWeight = FontWeight.Bold, color = Color.Red, fontSize = 12.sp)
-                Text(p.error, fontSize = 10.sp)
+                Text("That file cannot be imported", fontWeight = FontWeight.Bold, color = Color.Red, fontSize = 14.sp)
+                Text(p.error, fontSize = 12.sp)
                 Text("A sales register needs a header row with Bill Number, Product Name and Product Value.",
-                    fontSize = 9.sp, color = Color.Gray)
+                    fontSize = 11.sp, color = Color.Gray)
             }}
         }
 
         if(p != null && p.error.isBlank()) {
             Card(Modifier.padding(vertical = 8.dp)) { Column(Modifier.padding(12.dp)) {
-                Text("2. Check what was found", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("2. Check what was found", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Spacer(Modifier.height(6.dp))
                 val line: @Composable (String, String, Color) -> Unit = { k, v, col ->
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                        Text(k, fontSize = 10.sp, color = Color.Gray)
-                        Text(v, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = col)
+                        Text(k, fontSize = 12.sp, color = Color.Gray)
+                        Text(v, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = col)
                     }
                 }
                 line("Bills", p.bills.size.toString(), Color(0xFF1A1A1A))
@@ -3041,17 +3078,17 @@ fun ImportScreen() {
                 if(p.noBrand > 0) line("Without a brand", p.noBrand.toString() + " (kept as OTHER)", Color(0xFFB26A00))
                 Spacer(Modifier.height(6.dp))
                 Text("Bills keep their own numbers. Payment is marked IMPORTED - the register does not say how it was paid, so nothing is guessed and nothing is shown as owed.",
-                    fontSize = 8.sp, color = Color.Gray)
+                    fontSize = 10.sp, color = Color.Gray)
                 if(p.dupSerials.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    Text("Duplicate serials kept (both sales stay)", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB26A00))
-                    p.dupSerials.take(12).forEach { Text(it, fontSize = 8.sp, color = Color.Gray) }
-                    if(p.dupSerials.size > 12) Text("and " + (p.dupSerials.size - 12) + " more", fontSize = 8.sp, color = Color.Gray)
+                    Text("Duplicate serials kept (both sales stay)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB26A00))
+                    p.dupSerials.take(12).forEach { Text(it, fontSize = 10.sp, color = Color.Gray) }
+                    if(p.dupSerials.size > 12) Text("and " + (p.dupSerials.size - 12) + " more", fontSize = 10.sp, color = Color.Gray)
                 }
                 Spacer(Modifier.height(8.dp))
                 if(busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(progress.first.toString() + " of " + progress.second, fontSize = 9.sp, color = Color.Gray)
+                    Text(progress.first.toString() + " of " + progress.second, fontSize = 11.sp, color = Color.Gray)
                 } else Button(onClick = {
                     busy = true; progress = 0 to p.bills.size
                     scope.launch {
@@ -3069,11 +3106,11 @@ fun ImportScreen() {
         val d = done
         if(d != null) {
             Card(Modifier.padding(vertical = 8.dp)) { Column(Modifier.padding(12.dp)) {
-                Text("3. Done", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF2E7D32))
-                Text(d.message, fontSize = 11.sp)
+                Text("3. Done", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF2E7D32))
+                Text(d.message, fontSize = 13.sp)
                 Spacer(Modifier.height(4.dp))
-                Text("Open Bills to see the history, and Customers to see them grouped.", fontSize = 9.sp, color = Color.Gray)
-                if(d.failed > 0) Text("Some rows failed. Run the import again - the bills that landed are skipped.", fontSize = 9.sp, color = Color(0xFFB26A00))
+                Text("Open Bills to see the history, and Customers to see them grouped.", fontSize = 11.sp, color = Color.Gray)
+                if(d.failed > 0) Text("Some rows failed. Run the import again - the bills that landed are skipped.", fontSize = 11.sp, color = Color(0xFFB26A00))
             }}
         }
         Spacer(Modifier.height(40.dp))
@@ -3114,25 +3151,25 @@ fun FinanceScreen() {
             onDismissRequest = { openLoan = null },
             title = { Text(f.lender.ifBlank { "Loan" }) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(f.inv + "  \u00b7  " + f.date, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(f.buyer + "  \u00b7  " + f.phone, fontSize = 10.sp, color = Color.Gray)
+                Text(f.inv + "  \u00b7  " + f.date, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(f.buyer + "  \u00b7  " + f.phone, fontSize = 12.sp, color = Color.Gray)
                 Spacer(Modifier.height(6.dp))
                 // what the Delivery Order said, read-only
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Disbursement per DO", fontSize = 10.sp); Text("\u20b9" + inr(f.financed), fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Down payment collected", fontSize = 10.sp); Text("\u20b9" + inr(f.downCash + f.downCard + f.downUpi), fontSize = 10.sp) }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Loan / App ID", fontSize = 10.sp); Text(f.loanId.ifBlank { "\u2014" }, fontSize = 10.sp) }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Tenure", fontSize = 10.sp); Text(f.tenure.toString() + " months", fontSize = 10.sp) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Disbursement per DO", fontSize = 12.sp); Text("\u20b9" + inr(f.financed), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Down payment collected", fontSize = 12.sp); Text("\u20b9" + inr(f.downCash + f.downCard + f.downUpi), fontSize = 12.sp) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Loan / App ID", fontSize = 12.sp); Text(f.loanId.ifBlank { "\u2014" }, fontSize = 12.sp) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Tenure", fontSize = 12.sp); Text(f.tenure.toString() + " months", fontSize = 12.sp) }
                 if(f.settlementUtr.isNotBlank()) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text("Settled by UTR", fontSize = 10.sp, color = Color(0xFF2E7D32))
-                    Text(f.settlementUtr, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                    Text("Settled by UTR", fontSize = 12.sp, color = Color(0xFF2E7D32))
+                    Text(f.settlementUtr, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("Status", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Status", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 listOf("PENDING", "SETTLED", "CANCELLED", "DOA").forEach { st ->
                     val on = status == st
                     OutlinedButton(onClick = { status = st }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text(st, fontSize = 10.sp, color = if(on) Color.White else Color.Black)
+                        Text(st, fontSize = 12.sp, color = if(on) Color.White else Color.Black)
                     }
                 }
 
@@ -3141,11 +3178,11 @@ fun FinanceScreen() {
                     Row(Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = { batch = false; picked = setOf(f.ms) }, modifier = Modifier.weight(1f).padding(end = 4.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = if(!batch) Color(0xFF1565C0) else Color.Transparent)) {
-                            Text("ONE LOAN", fontSize = 9.sp, color = if(!batch) Color.White else Color.Black)
+                            Text("ONE LOAN", fontSize = 11.sp, color = if(!batch) Color.White else Color.Black)
                         }
                         OutlinedButton(onClick = { batch = true }, modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = if(batch) Color(0xFF1565C0) else Color.Transparent)) {
-                            Text("BATCH (TA)", fontSize = 9.sp, color = if(batch) Color.White else Color.Black)
+                            Text("BATCH (TA)", fontSize = 11.sp, color = if(batch) Color.White else Color.Black)
                         }
                     }
                     OutlinedTextField(utr, { utr = it.uppercase() }, label = { Text("UTR / Transaction ID") },
@@ -3159,7 +3196,7 @@ fun FinanceScreen() {
                         OutlinedTextField(dateTxt, { dateTxt = it }, label = { Text("Date") }, modifier = Modifier.weight(1f), singleLine = true)
                     }
                     if(batch) {
-                        Text("Which loans does this TA cover?", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                        Text("Which loans does this TA cover?", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                         pendingLoans.take(40).forEach { l ->
                             val on = picked.contains(l.ms)
                             Row(Modifier.fillMaxWidth().clickable {
@@ -3167,17 +3204,17 @@ fun FinanceScreen() {
                             }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = on, onCheckedChange = { picked = if(on) picked - l.ms else picked + l.ms })
                                 Column(Modifier.weight(1f)) {
-                                    Text(l.lender + "  " + l.loanId, fontSize = 9.sp, maxLines = 1)
-                                    Text(l.inv, fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                                    Text(l.lender + "  " + l.loanId, fontSize = 11.sp, maxLines = 1)
+                                    Text(l.inv, fontSize = 10.sp, color = Color.Gray, maxLines = 1)
                                 }
-                                Text("\u20b9" + inr(l.financed), fontSize = 9.sp)
+                                Text("\u20b9" + inr(l.financed), fontSize = 11.sp)
                             }
                         }
                         val cred = credited.toDoubleOrNull() ?: 0.0
-                        Text("Allocated \u20b9" + inr(allocated) + " of \u20b9" + inr(cred), fontSize = 9.sp,
+                        Text("Allocated \u20b9" + inr(allocated) + " of \u20b9" + inr(cred), fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, color = if(Math.abs(allocated - cred) < 0.5) Color(0xFF2E7D32) else Color.Red)
                         if(Math.abs(allocated - cred) >= 0.5) Text("The credit must equal the loans it covers, or it will not save.",
-                            fontSize = 8.sp, color = Color.Red)
+                            fontSize = 10.sp, color = Color.Red)
                     } else {
                         val cred = credited.toDoubleOrNull() ?: 0.0
                         val gap = cred - f.financed
@@ -3185,7 +3222,7 @@ fun FinanceScreen() {
                             if(Math.abs(gap) < 0.5) "\u2713 matches the Delivery Order"
                             else if(gap < 0) "\u26a0 short by \u20b9" + inr(-gap) + " - dealer interest subsidy and fees, recorded as a cost"
                             else "\u26a0 \u20b9" + inr(gap) + " more than the DO - check before saving",
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold,
                             color = if(Math.abs(gap) < 0.5) Color(0xFF2E7D32) else Color(0xFFB26A00))
                     }
                 }
@@ -3196,14 +3233,14 @@ fun FinanceScreen() {
                            "DO reissued").forEach { r ->
                         OutlinedButton(onClick = { note = r }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = if(note == r) Color(0xFFB26A00) else Color.Transparent)) {
-                            Text(r, fontSize = 9.sp, color = if(note == r) Color.White else Color.Black)
+                            Text(r, fontSize = 11.sp, color = if(note == r) Color.White else Color.Black)
                         }
                     }
                     OutlinedTextField(note, { note = it }, label = { Text(if(status == "DOA") "Note, with the replacement IMEI" else "Reason / note") },
                         modifier = Modifier.fillMaxWidth())
                     Text(if(status == "DOA") "The lender cancels this loan and books a new one against the replacement unit."
                          else "Cancelled with the lender - do not leave a live loan against a returned product.",
-                        fontSize = 8.sp, color = Color.Gray)
+                        fontSize = 10.sp, color = Color.Gray)
                 }
             } },
             confirmButton = { TextButton(onClick = {
@@ -3248,36 +3285,36 @@ fun FinanceScreen() {
 
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("FINANCE", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text(loans.size.toString() + " loan(s)  \u00b7  \u20b9" + inr(pending) + " awaited from lenders", fontSize = 10.sp, color = Color.Gray)
+        Text(loans.size.toString() + " loan(s)  \u00b7  \u20b9" + inr(pending) + " awaited from lenders", fontSize = 12.sp, color = Color.Gray)
         Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
             listOf("PENDING" to "Awaited", "SETTLED" to "Settled", "CANCELLED" to "Cancelled", "DOA" to "DOA", "ALL" to "All").forEach { (id, label) ->
                 val on = filter == id
                 OutlinedButton(onClick = { filter = id }, modifier = Modifier.padding(end = 6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                    Text(label, fontSize = 11.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
                 }
             }
         }
         if(shown.isEmpty()) {
             Text(if(filter == "ALL") "No loans yet." else "Nothing " + filter.lowercase() + " right now.",
-                fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
+                fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
             Text(if(loans.isEmpty())
                     "A loan appears here the moment a bill is paid by finance. Open Billing, tick Paid by finance, and enter the disbursement from the Delivery Order."
                  else "Switch to Awaited to see the money the lenders still owe you.",
-                fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
+                fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
         }
         Spacer(Modifier.height(6.dp))
         shown.forEach { f ->
             Row(Modifier.fillMaxWidth().clickable { openLoan = f }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(f.lender.ifBlank { "Lender" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(f.inv + "  \u00b7  " + f.buyer + "  \u00b7  " + f.date, fontSize = 9.sp, color = Color.Gray, maxLines = 1)
-                    Text(f.tenure.toString() + " months" + (if(f.loanId.isNotBlank()) "  \u00b7  " + f.loanId else ""), fontSize = 8.sp, color = Color.Gray, maxLines = 1)
+                    Text(f.lender.ifBlank { "Lender" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(f.inv + "  \u00b7  " + f.buyer + "  \u00b7  " + f.date, fontSize = 11.sp, color = Color.Gray, maxLines = 1)
+                    Text(f.tenure.toString() + " months" + (if(f.loanId.isNotBlank()) "  \u00b7  " + f.loanId else ""), fontSize = 10.sp, color = Color.Gray, maxLines = 1)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("\u20b9" + inr(f.financed), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text(f.status, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                    Text("\u20b9" + inr(f.financed), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(f.status, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                         color = if(f.status == "SETTLED") Color(0xFF2E7D32) else if(f.status == "PENDING") Color(0xFF1565C0) else Color.Red)
                 }
             }
@@ -3342,7 +3379,7 @@ fun CrmScreen() {
         onDismissRequest = { showAdd = false },
         title = { Text("Add a customer") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 460.dp)) {
-            Text("Same fields as the billing screen.", fontSize = 9.sp, color = Color.Gray)
+            Text("Same fields as the billing screen.", fontSize = 11.sp, color = Color.Gray)
             OutlinedTextField(addName, { addName = it }, label = { Text("Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(addAddr, { addAddr = it }, label = { Text("Address Line 1") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(addAddr2, { addAddr2 = it }, label = { Text("Address Line 2") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -3360,7 +3397,7 @@ fun CrmScreen() {
                     modifier = Modifier.weight(0.6f), singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             }
-            Text("The phone number is the key: one number, one customer.", fontSize = 9.sp, color = Color.Gray)
+            Text("The phone number is the key: one number, one customer.", fontSize = 11.sp, color = Color.Gray)
         } },
         confirmButton = { TextButton(onClick = {
             if(addPhone.trim().length < 6 || addName.isBlank()) {
@@ -3391,15 +3428,15 @@ fun CrmScreen() {
                 prefs.edit().putBoolean("crmSummary", summary).apply()
             }, modifier = Modifier.padding(end = 6.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                Text(if(summary) "\u25a6" else "\u2630", fontSize = 14.sp)
+                Text(if(summary) "\u25a6" else "\u2630", fontSize = 16.sp)
             }
-            Button(onClick = { showAdd = true }) { Text("+ ADD", fontSize = 10.sp) }
+            Button(onClick = { showAdd = true }) { Text("+ ADD", fontSize = 12.sp) }
         }
 
         if(summary) {
             Card(Modifier.fillMaxWidth().padding(top = 8.dp)) { Row(Modifier.padding(12.dp)) {
                 Text(rows.size.toString() + " customers  \u00b7  " + rows.count { it.gst.isNotBlank() } + " with GSTIN  \u00b7  \u20b9" +
-                     inr(toCollect) + " to collect", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                     inr(toCollect) + " to collect", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }}
         } else {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -3438,10 +3475,10 @@ fun CrmScreen() {
                     Row(Modifier.fillMaxWidth().clickable { seg = id; showSegments = false }
                         .background(if(on) Color(0xFFE8EDE8) else Color.Transparent).padding(vertical = 8.dp, horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(if(on) "\u25cf" else "\u25cb", fontSize = 12.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
+                        Text(if(on) "\u25cf" else "\u25cb", fontSize = 14.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(end = 8.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text(desc, fontSize = 8.sp, color = Color.Gray)
+                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(desc, fontSize = 10.sp, color = Color.Gray)
                         }
                     }
                 }
@@ -3454,7 +3491,7 @@ fun CrmScreen() {
                 OutlinedButton(onClick = { seg = id }, modifier = Modifier.padding(end = 6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                    Text(label, fontSize = 11.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -3463,22 +3500,22 @@ fun CrmScreen() {
                 "due" -> "Due"; "top" -> "Top"; "repeat" -> "Repeat"; "new" -> "New"
                 "dormant" -> "Dormant"; "finance" -> "Finance"; "gst" -> "GSTIN"; "lost" -> "Lost"; else -> "All"
             }
-            if(seg != "due" && seg != "top" && seg != "all") Text(segLabel, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
-            TextButton(onClick = { showSegments = true }) { Text("MORE \u25be", fontSize = 9.sp) }
+            if(seg != "due" && seg != "top" && seg != "all") Text(segLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+            TextButton(onClick = { showSegments = true }) { Text("MORE \u25be", fontSize = 11.sp) }
         }
 
         if(rows.isEmpty()) {
-            Text("No customers yet.", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
-            Text("They appear here as soon as a bill is made with a phone number.", fontSize = 10.sp, color = Color.Gray)
+            Text("No customers yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+            Text("They appear here as soon as a bill is made with a phone number.", fontSize = 12.sp, color = Color.Gray)
         } else if(shown.isEmpty()) {
-            Text(if(q.isNotBlank()) "Nothing matches \"" + q.trim() + "\"" else "Nobody in this segment.", fontSize = 11.sp,
+            Text(if(q.isNotBlank()) "Nothing matches \"" + q.trim() + "\"" else "Nobody in this segment.", fontSize = 13.sp,
                 color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
         } else if(seg == "all" && q.isBlank()) {
             // A to Z, with the biggest spenders first inside each letter
             shown.groupBy { if(it.name.isBlank()) "#" else it.name.trim().first().uppercase() }
                 .toList().sortedBy { it.first }
                 .forEach { (letter, people) ->
-                    Text(letter, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
+                    Text(letter, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
                         modifier = Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).padding(vertical = 5.dp, horizontal = 8.dp))
                     people.sortedByDescending { it.spend }.take(120).forEach { r -> CustomerRowView(r) { openPhone = r.phone } }
                 }
@@ -3495,12 +3532,12 @@ fun CrmScreen() {
                 else -> ""
             }
             if(heading.isNotBlank())
-                Text(heading, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
+                Text(heading, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp))
             shown.take(300).forEach { r -> CustomerRowView(r) { openPhone = r.phone } }
         }
         Text(shown.size.toString() + " of " + rows.size + " customer(s) \u00b7 tap a row for the full history",
-            fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
+            fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(40.dp))
     }
 }
@@ -3509,16 +3546,16 @@ fun CrmScreen() {
 fun CustomerRowView(r: CustomerRow, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(r.name.ifBlank { "\u2014" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(r.name.ifBlank { "\u2014" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Text(r.phone + (if(r.lastMs > 0) "  \u00b7  " + SimpleDateFormat("dd-MMM", Locale.ENGLISH).format(Date(r.lastMs)) else ""),
-                fontSize = 9.sp, color = Color.Gray, maxLines = 1)
+                fontSize = 11.sp, color = Color.Gray, maxLines = 1)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text("\u20b9" + inr(r.spend), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            if(r.due > 0.5) Text("DUE \u20b9" + inr(r.due), fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Red)
-            else if(r.bills > 1) Text(r.bills.toString() + " bills", fontSize = 8.sp, color = Color.Gray)
+            Text("\u20b9" + inr(r.spend), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            if(r.due > 0.5) Text("DUE \u20b9" + inr(r.due), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Red)
+            else if(r.bills > 1) Text(r.bills.toString() + " bills", fontSize = 10.sp, color = Color.Gray)
         }
-        Text("\u203a", fontSize = 16.sp, color = Color.Gray, modifier = Modifier.padding(start = 6.dp))
+        Text("\u203a", fontSize = 18.sp, color = Color.Gray, modifier = Modifier.padding(start = 6.dp))
     }
     Divider(color = Color(0x14000000))
 }
@@ -3526,8 +3563,8 @@ fun CustomerRowView(r: CustomerRow, onClick: () -> Unit) {
 @Composable
 fun CrmTile(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
     Card(modifier) { Column(Modifier.padding(10.dp)) {
-        Text(label, fontSize = 9.sp, color = Color.Gray)
-        Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        Text(label, fontSize = 11.sp, color = Color.Gray)
+        Text(value, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
     }}
 }
 
@@ -3552,7 +3589,7 @@ fun CustomerPage(phone: String, prefs: android.content.SharedPreferences, onBack
         onDismissRequest = { askPin = false; pin = "" },
         title = { Text("Owner PIN") },
         text = { Column {
-            Text("Changing a customer's name needs the owner PIN.", fontSize = 10.sp, color = Color.Gray)
+            Text("Changing a customer's name needs the owner PIN.", fontSize = 12.sp, color = Color.Gray)
             OutlinedTextField(pin, { pin = it.filter { ch -> ch.isDigit() } }, label = { Text("PIN") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         } },
@@ -3581,12 +3618,12 @@ fun CustomerPage(phone: String, prefs: android.content.SharedPreferences, onBack
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("\u2039", fontSize = 22.sp, modifier = Modifier.clickable { onBack() }.padding(end = 8.dp))
-            Text(r?.name?.ifBlank { phone } ?: phone, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+            Text(r?.name?.ifBlank { phone } ?: phone, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 2)
         }
-        Text(phone + (if((r?.gst ?: "").isNotBlank()) "  \u00b7  " + r!!.gst else ""), fontSize = 10.sp, color = Color.Gray)
+        Text(phone + (if((r?.gst ?: "").isNotBlank()) "  \u00b7  " + r!!.gst else ""), fontSize = 12.sp, color = Color.Gray)
         if(r != null) {
             val addr = listOf(r.addr1, r.addr2, r.lmk, r.pin, r.state).filter { it.isNotBlank() }.joinToString(", ")
-            if(addr.isNotBlank()) Text(addr, fontSize = 9.sp, color = Color.Gray)
+            if(addr.isNotBlank()) Text(addr, fontSize = 11.sp, color = Color.Gray)
             Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 CrmTile("Total spent", "\u20b9" + inr(r.spend), Color(0xFF1A1A1A), Modifier.weight(1f))
                 Spacer(Modifier.width(6.dp))
@@ -3605,31 +3642,31 @@ fun CustomerPage(phone: String, prefs: android.content.SharedPreferences, onBack
             val spanDays = ((newest.ms - oldest.ms) / 86400000L).toInt()
             val every = if(spanDays > 0) spanDays / (bills.size - 1) else 0
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) {
-                Text("THE PATTERN", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                Text("THE PATTERN", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 Text(bills.size.toString() + " bills over " + (if(spanDays > 0) spanDays.toString() + " days" else "one day") +
                      (if(every > 0) "  \u00b7  roughly every " + every + " days" else ""),
-                    fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text("First " + oldest.date + "  \u00b7  last " + newest.date, fontSize = 9.sp, color = Color.Gray)
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("First " + oldest.date + "  \u00b7  last " + newest.date, fontSize = 11.sp, color = Color.Gray)
                 if(newest.ms < System.currentTimeMillis() - 90L * 86400000L)
-                    Text("Nothing in 90 days - worth a call.", fontSize = 9.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold)
+                    Text("Nothing in 90 days - worth a call.", fontSize = 11.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold)
             }}
             Spacer(Modifier.height(8.dp))
         }
-        Text("BILL HISTORY", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+        Text("BILL HISTORY", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
         Divider(Modifier.padding(vertical = 4.dp))
-        if(bills.isEmpty()) Text("No bills yet.", fontSize = 10.sp, color = Color.Gray)
+        if(bills.isEmpty()) Text("No bills yet.", fontSize = 12.sp, color = Color.Gray)
         bills.forEach { b ->
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text(b.date, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("\u20b9" + inr(b.total), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(b.date, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("\u20b9" + inr(b.total), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 val isFirst = bills.size > 1 && b.ms == bills.minByOrNull { it.ms }!!.ms
                 val isLast = bills.size > 1 && b.ms == bills.maxByOrNull { it.ms }!!.ms
                 if(isFirst || isLast) Text((if(isFirst) "First purchase" else "") +
                     (if(isFirst && isLast) "  \u00b7  " else "") + (if(isLast) "Most recent" else ""),
-                    fontSize = 7.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1565C0))
-                Text(b.inv + (if(b.items.isBlank()) "" else "  \u00b7  " + b.items), fontSize = 9.sp, color = Color(0xFF1565C0), maxLines = 2)
+                    fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1565C0))
+                Text(b.inv + (if(b.items.isBlank()) "" else "  \u00b7  " + b.items), fontSize = 11.sp, color = Color(0xFF1565C0), maxLines = 2)
                 val modes = mutableListOf<String>()
                 if(b.cash > 0.5) modes.add("Cash " + inr(b.cash))
                 if(b.upi > 0.5) modes.add("UPI " + inr(b.upi))
@@ -3637,26 +3674,26 @@ fun CustomerPage(phone: String, prefs: android.content.SharedPreferences, onBack
                 if(b.finance.isNotBlank()) modes.add("Finance " + b.finance)
                 Text((if(modes.isEmpty()) "No payment recorded" else modes.joinToString("  \u00b7  ")) +
                      (if(b.balance > 0.5) "   DUE \u20b9" + inr(b.balance) else ""),
-                    fontSize = 8.sp, color = if(b.balance > 0.5) Color.Red else Color(0xFF2E7D32), maxLines = 2)
+                    fontSize = 10.sp, color = if(b.balance > 0.5) Color.Red else Color(0xFF2E7D32), maxLines = 2)
             }
             Divider(color = Color(0x14000000))
         }
         Spacer(Modifier.height(10.dp))
         Row {
-            Button(onClick = { askPin = true }, modifier = Modifier.weight(1f)) { Text("EDIT NAME", fontSize = 9.sp) }
+            Button(onClick = { askPin = true }, modifier = Modifier.weight(1f)) { Text("EDIT NAME", fontSize = 11.sp) }
             Spacer(Modifier.width(5.dp))
             OutlinedButton(onClick = {
                 try {
                     ctx.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + phone)))
                 } catch(e: Exception) { Toast.makeText(ctx, "No dialler", Toast.LENGTH_SHORT).show() }
-            }, modifier = Modifier.weight(0.6f)) { Text("CALL", fontSize = 9.sp) }
+            }, modifier = Modifier.weight(0.6f)) { Text("CALL", fontSize = 11.sp) }
             Spacer(Modifier.width(5.dp))
             OutlinedButton(onClick = {
                 try {
                     val msg = "Hello " + (r?.name ?: "") + ","
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/91" + phone + "?text=" + android.net.Uri.encode(msg))))
                 } catch(e: Exception) { Toast.makeText(ctx, "WhatsApp not found", Toast.LENGTH_SHORT).show() }
-            }, modifier = Modifier.weight(1f)) { Text("WHATSAPP", fontSize = 9.sp) }
+            }, modifier = Modifier.weight(1f)) { Text("WHATSAPP", fontSize = 11.sp) }
         }
         Spacer(Modifier.height(40.dp))
     }
@@ -3674,7 +3711,7 @@ fun LoginScreen(prefs: android.content.SharedPreferences, unlock: () -> Unit) {
             keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword, imeAction=ImeAction.Done),
             keyboardActions=KeyboardActions(onDone={ if(pinMatches(prefs, input)) unlock() else error = "Wrong PIN" }),
             label={Text("PIN")}, modifier=Modifier.fillMaxWidth().padding(24.dp))
-        if(error.isNotBlank()) Text(error, color = Color.Red, fontSize = 12.sp)
+        if(error.isNotBlank()) Text(error, color = Color.Red, fontSize = 14.sp)
         Button(onClick={ if(pinMatches(prefs, input)) unlock() else error = "Wrong PIN" }, modifier=Modifier.padding(8.dp)) { Text("UNLOCK") }
         val activity = ctx as? FragmentActivity
         if(activity != null && biometricReady(ctx)) {
@@ -3800,7 +3837,7 @@ fun InvoiceScreen(isQuote: Boolean) {
             OutlinedTextField(invNo, {invNo=it}, label={Text("Inv No")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             OutlinedTextField(date, {date=it}, label={Text("Date")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             Row { OutlinedTextField(payMode, {payMode=it}, label={Text("Pay Mode")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(delNote, {delNote=it}, label={Text("Delivery Note")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
-            Text(if(autoPayMode.isBlank()) "Pay Mode fills itself from Cash / UPI / Card below" else "Pay Mode: $autoPayMode", fontSize=10.sp, color=Color(0xFF2E7D32))
+            Text(if(autoPayMode.isBlank()) "Pay Mode fills itself from Cash / UPI / Card below" else "Pay Mode: $autoPayMode", fontSize=12.sp, color=Color(0xFF2E7D32))
         }}
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -3810,18 +3847,18 @@ fun InvoiceScreen(isQuote: Boolean) {
             // a customer who moved is a customer-record change, so it lives with the customer,
             // not with the buyer form
             if(nameLocked && !addrUnlock) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text("Moved house? " + bName.ifBlank { "This customer" }, fontSize = 9.sp, color = Color(0xFFB26A00))
+                Text("Moved house? " + bName.ifBlank { "This customer" }, fontSize = 11.sp, color = Color(0xFFB26A00))
                 TextButton(onClick = {
                     addrSnapshot = listOf(bAddr1, bAddr2, bLandmark, bPincode)
                     addrUnlock = true
-                }) { Text("UPDATE ADDRESS", fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+                }) { Text("UPDATE ADDRESS", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
             }
             if(showCustomers) {
                 OutlinedTextField(custQuery, { custQuery = it; custResults = searchCustomers(ctx, it, 20) },
                     label={Text("Name, phone or GSTIN")}, modifier=Modifier.fillMaxWidth(),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
                     keyboardActions=KeyboardActions(onSearch={ custResults = searchCustomers(ctx, custQuery, 20) }))
-                Text(if(custQuery.length < 2) "Type at least 2 characters - searches the whole customer list" else "${custResults.size} shown", fontSize = 9.sp, color = Color.Gray)
+                Text(if(custQuery.length < 2) "Type at least 2 characters - searches the whole customer list" else "${custResults.size} shown", fontSize = 11.sp, color = Color.Gray)
             }
             if(showCustomers) custResults.forEach { c ->
                 Column(Modifier.fillMaxWidth().clickable {
@@ -3832,24 +3869,24 @@ fun InvoiceScreen(isQuote: Boolean) {
                     Toast.makeText(ctx, "Filled from the customer record", Toast.LENGTH_SHORT).show()
                 }.padding(vertical = 6.dp)) {
                     Text(c.name, fontWeight = FontWeight.Bold, maxLines = 2)
-                    if(c.phone.isNotBlank()) Text("Ph: ${c.phone}" + (if(c.gst.isBlank()) "" else "  \u00b7  GSTIN: ${c.gst}"), fontSize = 10.sp)
+                    if(c.phone.isNotBlank()) Text("Ph: ${c.phone}" + (if(c.gst.isBlank()) "" else "  \u00b7  GSTIN: ${c.gst}"), fontSize = 12.sp)
                     val addr = listOf(c.addr1, c.addr2, c.pincode).filter { it.isNotBlank() }.joinToString(", ")
-                    if(addr.isNotBlank()) Text(addr, fontSize = 10.sp, maxLines = 2)
+                    if(addr.isNotBlank()) Text(addr, fontSize = 12.sp, maxLines = 2)
                 }
                 Divider()
             }
         }}
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             Text("Buyer Details", fontWeight=FontWeight.Bold)
-            if(nameLocked) Text("Existing customer - name, phone and GSTIN are locked", fontSize = 9.sp, color = Color(0xFF2E7D32))
+            if(nameLocked) Text("Existing customer - name, phone and GSTIN are locked", fontSize = 11.sp, color = Color(0xFF2E7D32))
             if(addrUnlock) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text("Change the address, then save it to the record.", fontSize = 9.sp, color = Color(0xFFB26A00))
+                Text("Change the address, then save it to the record.", fontSize = 11.sp, color = Color(0xFFB26A00))
                 Row {
                     TextButton(onClick = {
                         bAddr1 = addrSnapshot.getOrElse(0) { "" }; bAddr2 = addrSnapshot.getOrElse(1) { "" }
                         bLandmark = addrSnapshot.getOrElse(2) { "" }; bPincode = addrSnapshot.getOrElse(3) { "" }
                         addrUnlock = false
-                    }) { Text("CANCEL", fontSize = 9.sp) }
+                    }) { Text("CANCEL", fontSize = 11.sp) }
                     TextButton(onClick = {
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
@@ -3864,7 +3901,7 @@ fun InvoiceScreen(isQuote: Boolean) {
                             Toast.makeText(ctx, if(ok) "Address updated. Previous bills keep the address they were printed with." else "Could not update the address",
                                 Toast.LENGTH_LONG).show()
                         }
-                    }) { Text("SAVE NEW ADDRESS", fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold) }
+                    }) { Text("SAVE NEW ADDRESS", fontSize = 11.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold) }
                 }
             }
             val addrReadOnly = nameLocked && !addrUnlock
@@ -3899,14 +3936,14 @@ fun InvoiceScreen(isQuote: Boolean) {
                 }
             }, label={Text("Phone")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone, imeAction=ImeAction.Next), modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             Row { OutlinedTextField(bGst, {if(!nameLocked) bGst=it}, readOnly = nameLocked, label={Text("GSTIN")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(bState, {if(!nameLocked) bState=it}, readOnly = nameLocked, label={Text("State Code")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
-            if(calc.interState) Text("Other state: IGST will be charged", fontSize=10.sp, color=Color(0xFF2E7D32))
+            if(calc.interState) Text("Other state: IGST will be charged", fontSize=12.sp, color=Color(0xFF2E7D32))
         }}
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("From Stock (${stockUnits.size})", fontWeight = FontWeight.Bold)
                 TextButton(onClick = { showStock = !showStock }) { Text(if(showStock) "HIDE" else "PICK") }
             }
-            if(stockUnits.isEmpty()) Text("No stock yet - add it in the Stock tab", fontSize = 10.sp)
+            if(stockUnits.isEmpty()) Text("No stock yet - add it in the Stock tab", fontSize = 12.sp)
             if(showStock) {
                 // a thousand models cannot be a wall: ask for one, then show only its units
                 OutlinedTextField(pickQuery, { pickQuery = it }, label = { Text("Type model, variant, SKU or IMEI") },
@@ -3919,8 +3956,8 @@ fun InvoiceScreen(isQuote: Boolean) {
                 val byGroup = shown.groupBy { pair ->
                     pair.first.model.trim().uppercase() + "|" + pair.first.variant.trim().uppercase()
                 }.toList().sortedBy { it.first.lowercase() }
-                if(q.isEmpty()) Text("Type to find a model - " + byGroup.size + " model(s) in stock", fontSize = 9.sp, color = Color.Gray)
-                else if(byGroup.isEmpty()) Text("Nothing in stock matches \"" + q + "\"", fontSize = 10.sp, color = Color(0xFFB26A00))
+                if(q.isEmpty()) Text("Type to find a model - " + byGroup.size + " model(s) in stock", fontSize = 11.sp, color = Color.Gray)
+                else if(byGroup.isEmpty()) Text("Nothing in stock matches \"" + q + "\"", fontSize = 12.sp, color = Color(0xFFB26A00))
                 byGroup.take(if(q.isEmpty()) 12 else 40).forEach { group ->
                     val items = group.second
                     val first = items.first().first
@@ -3932,9 +3969,9 @@ fun InvoiceScreen(isQuote: Boolean) {
                             Text(first.model + (if(first.variant.isBlank()) "" else "  \u00b7  " + first.variant), fontWeight = FontWeight.Bold, maxLines = 2)
                             Text(items.size.toString() + (if(items.size == 1) " in stock" else " in stock") +
                                  (if(first.mrp > 0.0) "  \u00b7  MRP \u20b9" + inr(first.mrp) else "  \u00b7  MRP not set") +
-                                 (if(first.supplier.isBlank()) "" else "  \u00b7  " + first.supplier), fontSize = 10.sp, color = Color.Gray, maxLines = 2)
+                                 (if(first.supplier.isBlank()) "" else "  \u00b7  " + first.supplier), fontSize = 12.sp, color = Color.Gray, maxLines = 2)
                         }
-                        Text(if(open) "\u25b2" else "\u25bc", fontSize = 10.sp, color = Color.Gray)
+                        Text(if(open) "\u25b2" else "\u25bc", fontSize = 12.sp, color = Color.Gray)
                     }
                     if(open) items.forEach { pair ->
                         val entry = pair.first; val imeiNo = pair.second
@@ -3948,8 +3985,8 @@ fun InvoiceScreen(isQuote: Boolean) {
                             showStock = false
                             Toast.makeText(ctx, "Filled from stock", Toast.LENGTH_SHORT).show()
                         }.padding(start = 12.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if(imeiNo.isBlank()) "no serial" else imeiNo, fontSize = 10.sp, modifier = Modifier.weight(1f), maxLines = 2)
-                            Text("ADD", fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                            Text(if(imeiNo.isBlank()) "no serial" else imeiNo, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 2)
+                            Text("ADD", fontSize = 11.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
                         }
                     }
                     Divider()
@@ -3989,14 +4026,14 @@ fun InvoiceScreen(isQuote: Boolean) {
                         }, modifier = Modifier.padding(end = 5.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 1.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                            Text(label + " \u20b9" + inr(price), fontSize = 8.sp, color = if(on) Color.White else Color.Black)
+                            Text(label + " \u20b9" + inr(price), fontSize = 10.sp, color = if(on) Color.White else Color.Black)
                         }
                     }
                 }
             }
             if(iSerial.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Serial: " + iSerial, fontSize = 10.sp, color = Color(0xFF2E7D32), modifier = Modifier.weight(1f), maxLines = 2)
-                TextButton(onClick = { iSerial = "" }) { Text("CLEAR", fontSize = 9.sp) }
+                Text("Serial: " + iSerial, fontSize = 12.sp, color = Color(0xFF2E7D32), modifier = Modifier.weight(1f), maxLines = 2)
+                TextButton(onClick = { iSerial = "" }) { Text("CLEAR", fontSize = 11.sp) }
             }
             Row { OutlinedTextField(iHsn, {iHsn=it}, label={Text("HSN")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(iUnit, {iUnit=it}, label={Text("Unit")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
             Row { OutlinedTextField(iQty, {iQty=it}, label={Text("Qty")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(iRate, {iRate=it}, label={Text("Rate (Inc. Tax)")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
@@ -4025,36 +4062,36 @@ fun InvoiceScreen(isQuote: Boolean) {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { cardType = if(cardType == "Credit") "Debit" else "Credit" },
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp)) {
-                    Text("Card: " + cardType, fontSize = 9.sp)
+                    Text("Card: " + cardType, fontSize = 11.sp)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text("Kept for the MDR on your settlement.", fontSize = 8.sp, color = Color.Gray)
+                Text("Kept for the MDR on your settlement.", fontSize = 10.sp, color = Color.Gray)
             }
             // what is left after everything that came in
             val balNow = calc.grand - calc.paid - financedAmt
             Divider(Modifier.padding(vertical = 4.dp))
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 Text(if(balNow > 0.5) "Balance - udhaar" else if(balNow < -0.5) "Balance - advance" else "Balance",
-                    fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text("\u20b9" + inr(Math.abs(balNow)), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("\u20b9" + inr(Math.abs(balNow)), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     color = if(balNow > 0.5) Color.Red else if(balNow < -0.5) Color(0xFFB26A00) else Color(0xFF2E7D32))
             }
             if(balNow > 0.5 && finOn) Text(
                 "A finance bill cannot leave a balance: the customer is already borrowing from the lender. Raise the down payment or the loan will be rejected.",
-                fontSize = 9.sp, color = Color.Red)
+                fontSize = 11.sp, color = Color.Red)
             if(balNow < -0.5) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { advAction = "KEEP" }, modifier = Modifier.padding(end = 5.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(advAction == "KEEP") Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text("KEEP AS ADVANCE", fontSize = 8.sp, color = if(advAction == "KEEP") Color.White else Color.Black)
+                    Text("KEEP AS ADVANCE", fontSize = 10.sp, color = if(advAction == "KEEP") Color.White else Color.Black)
                 }
                 OutlinedButton(onClick = { advAction = "REFUND" },
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(advAction == "REFUND") Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text("REFUND", fontSize = 8.sp, color = if(advAction == "REFUND") Color.White else Color.Black)
+                    Text("REFUND", fontSize = 10.sp, color = if(advAction == "REFUND") Color.White else Color.Black)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = finOn, onCheckedChange = { finOn = it })
-                Text("Paid by finance (EMI)", fontSize = 11.sp)
+                Text("Paid by finance (EMI)", fontSize = 13.sp)
             }
             if(finOn) Column(Modifier.fillMaxWidth()) {
                 PickerField("Lender", finLender, INDIAN_LENDERS, { finLender = it }, Modifier.fillMaxWidth(), allowNew = true)
@@ -4075,7 +4112,7 @@ fun InvoiceScreen(isQuote: Boolean) {
                     Spacer(Modifier.width(5.dp))
                     Text("x " + (finTenure.ifBlank { "0" }) + " months = \u20b9" +
                          inr((finEmi.toDoubleOrNull() ?: 0.0) * (finTenure.toIntOrNull() ?: 0)),
-                        fontSize = 9.sp, color = Color.Gray, modifier = Modifier.weight(1f))
+                        fontSize = 11.sp, color = Color.Gray, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(finDisb, { finDisb = it.filter { ch -> ch.isDigit() || ch == '.' } },
                     label = { Text("Disbursement on the DO \u20b9") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -4085,17 +4122,17 @@ fun InvoiceScreen(isQuote: Boolean) {
                 val dpNeeded = if(disb > 0.0) Math.ceil((calc.grand - disb).coerceAtLeast(0.0)) else 0.0
                 if(disb > 0.0) {
                     Text("Down payment  \u20b9" + inr(dpNeeded) + "   (bill \u20b9" + inr(calc.grand) + " \u2212 disbursement \u20b9" + inr(disb) + ")",
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1565C0))
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1565C0))
                     val gap = calc.paid - dpNeeded
                     Text(
                         if(Math.abs(gap) < 0.005) "\u2713 collected \u20b9" + inr(calc.paid) + " - exact"
                         else if(gap < 0) "\u2717 short by \u20b9" + inr(-gap) + ". The down payment on this DO is \u20b9" + inr(dpNeeded) + "."
                         else "\u2717 over by \u20b9" + inr(gap) + ". The down payment on this DO is \u20b9" + inr(dpNeeded) + ".",
-                        fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
                         color = if(Math.abs(gap) < 0.005) Color(0xFF2E7D32) else Color.Red)
                 }
                 Text("The lender pays the shop \u20b9" + inr(disb) + ". The EMI is between the customer and the lender.",
-                    fontSize = 8.sp, color = Color.Gray)
+                    fontSize = 10.sp, color = Color.Gray)
             }
         }}
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
@@ -4107,9 +4144,15 @@ fun InvoiceScreen(isQuote: Boolean) {
             if(calc.interState) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("IGST"); Text("\u20b9${fmt(calc.igst)}") }
             else { Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("CGST"); Text("\u20b9${fmt(calc.cgst)}") }; Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("SGST"); Text("\u20b9${fmt(calc.sgst)}") } }
             if(Math.abs(calc.roundOff)>=0.005) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Round Off"); Text("\u20b9${fmt(calc.roundOff)}") }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Grand Total", fontWeight=FontWeight.Bold); Text("\u20b9${fmt(calc.grand)}", fontWeight=FontWeight.Bold) }
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("Grand Total", fontWeight=FontWeight.Bold, fontSize = 15.sp)
+                Text("\u20b9${fmt(calc.grand)}", fontWeight=FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF1B5E20))
+            }
             if(calc.paid>0.004) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Paid"); Text("\u20b9${fmt(calc.paid)}") }
-            if(Math.abs(calc.balance)>0.004) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Balance Due", color=Color.Red); Text("\u20b9${fmt(calc.balance)}", color=Color.Red) }
+            if(Math.abs(calc.balance)>0.004) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("Balance Due", color=Color.Red, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("\u20b9${fmt(calc.balance)}", color=Color.Red, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
         }}
         Spacer(Modifier.height(10.dp))
         Button(enabled = !busy, onClick={
@@ -4192,7 +4235,7 @@ fun LoadingRow(text: String) {
     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         Spacer(Modifier.width(10.dp))
-        Text(text, fontSize = 11.sp, color = Color.Gray)
+        Text(text, fontSize = 13.sp, color = Color.Gray)
     }
 }
 // Loads data off the main thread and says whether it is still working, so a screen can
@@ -4235,34 +4278,34 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             title = { Text(who) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text("Balance", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("\u20b9" + inr(net), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    Text("Balance", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("\u20b9" + inr(net), fontSize = 15.sp, fontWeight = FontWeight.Bold,
                         color = if(net > 0.5) Color.Red else Color(0xFF2E7D32))
                 }
                 Spacer(Modifier.height(6.dp))
-                if(mineBills.isEmpty() && mineEntries.isEmpty()) Text("Nothing recorded for this party yet.", fontSize = 10.sp, color = Color.Gray)
+                if(mineBills.isEmpty() && mineEntries.isEmpty()) Text("Nothing recorded for this party yet.", fontSize = 12.sp, color = Color.Gray)
                 if(mineBills.isNotEmpty()) {
-                    Text("BILLS", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    Text("BILLS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                     mineBills.take(30).forEach { b ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.SpaceBetween) {
                             Column(Modifier.weight(1f)) {
-                                Text(b.date + "  \u00b7  " + b.invNo, fontSize = 9.sp, maxLines = 1)
-                                if(b.balance > 0.5) Text("due \u20b9" + inr(b.balance), fontSize = 8.sp, color = Color.Red)
-                                else Text("paid", fontSize = 8.sp, color = Color(0xFF2E7D32))
+                                Text(b.date + "  \u00b7  " + b.invNo, fontSize = 11.sp, maxLines = 1)
+                                if(b.balance > 0.5) Text("due \u20b9" + inr(b.balance), fontSize = 10.sp, color = Color.Red)
+                                else Text("paid", fontSize = 10.sp, color = Color(0xFF2E7D32))
                             }
-                            Text("\u20b9" + inr(b.total), fontSize = 9.sp)
+                            Text("\u20b9" + inr(b.total), fontSize = 11.sp)
                         }
                     }
                 }
                 if(mineEntries.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    Text("KHATA", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    Text("KHATA", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                     mineEntries.take(30).forEach { e ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.SpaceBetween) {
                             Column(Modifier.weight(1f)) {
-                                Text(e.date + "  \u00b7  " + e.desc.ifBlank { e.type }, fontSize = 9.sp, maxLines = 1)
+                                Text(e.date + "  \u00b7  " + e.desc.ifBlank { e.type }, fontSize = 11.sp, maxLines = 1)
                             }
-                            Text((if(e.type == "DEBIT") "+" else "\u2212") + "\u20b9" + inr(e.amount), fontSize = 9.sp,
+                            Text((if(e.type == "DEBIT") "+" else "\u2212") + "\u20b9" + inr(e.amount), fontSize = 11.sp,
                                 color = if(e.type == "DEBIT") Color.Red else Color(0xFF2E7D32))
                         }
                     }
@@ -4283,7 +4326,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 Text("Total receivable")
                 Text("\u20b9${fmt(outstanding)}", fontWeight = FontWeight.Bold, color = if(outstanding > 0.004) Color.Red else Color(0xFF2E7D32))
             }
-            Text("Manual khata plus unpaid balances on bills", fontSize = 10.sp)
+            Text("Manual khata plus unpaid balances on bills", fontSize = 12.sp)
         }}
         Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
             listOf("accounts" to "Accounts", "matrix" to "Matrix", "daybook" to "Day book").forEach { (id, label) ->
@@ -4291,7 +4334,7 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 OutlinedButton(onClick = { tab = id; page = 0 }, modifier = Modifier.weight(1f).padding(end = 4.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text(label, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                    Text(label, fontSize = 11.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
                 }
             }
         }
@@ -4307,11 +4350,11 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
                 "61-90 days" to dues.filter { ageOf(it.whenMs) in 61..90 }.sumOf { it.balance },
                 "over 90 days" to dues.filter { ageOf(it.whenMs) > 90 }.sumOf { it.balance })
             if(dues.isNotEmpty()) Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(12.dp)) {
-                Text("RECEIVABLE BY AGE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                Text("RECEIVABLE BY AGE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 buckets.forEach { (label, amt) ->
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                        Text(label, fontSize = 10.sp, color = Color.Gray)
-                        Text("\u20b9" + inr(amt), fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        Text(label, fontSize = 12.sp, color = Color.Gray)
+                        Text("\u20b9" + inr(amt), fontSize = 12.sp, fontWeight = FontWeight.Bold,
                             color = if(label == "over 90 days" && amt > 0.5) Color.Red else Color(0xFF1A1A1A))
                     }
                 }
@@ -4319,9 +4362,9 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
         }
         if(tab == "accounts" && accounts.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text("PARTIES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                Text("PARTIES", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                 TextButton(onClick = { showAllParties = !showAllParties }) {
-                    Text(if(showAllParties) "SHOW FEWER" else "SHOW ALL " + accounts.size, fontSize = 9.sp)
+                    Text(if(showAllParties) "SHOW FEWER" else "SHOW ALL " + accounts.size, fontSize = 11.sp)
                 }
             }
             Divider()
@@ -4329,15 +4372,15 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
         if(tab == "accounts" && accounts.isNotEmpty()) items(if(showAllParties) accounts else accounts.take(20), key = { it.party }) { acc ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { openParty = acc.party }) {
-                    Text(acc.party, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 11.sp)
+                    Text(acc.party, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 13.sp)
                     val age = partyAgeDays(entries, invoices, acc.party, System.currentTimeMillis())
                     Text("bills \u20b9" + fmt(acc.billDue) + "  \u00b7  khata \u20b9" + fmt(acc.manual) +
                          (if(acc.net > 0.004) "  \u00b7  " + age.toString() + "d" else ""),
-                        fontSize = 9.sp,
+                        fontSize = 11.sp,
                         color = if(age >= 60 && acc.net > 0.004) Color.Red else Color.Gray, maxLines = 1)
                 }
                 Text("\u20b9" + fmt(acc.net), color = if(acc.net > 0.004) Color.Red else Color(0xFF2E7D32),
-                    fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 if(acc.net > 0.004) IconButton(onClick = { shareReminder(ctx, acc.party, acc.net, prefs.getString("sName","")?:"") }) {
                     Icon(Icons.Default.Share, "Remind")
                 }
@@ -4381,40 +4424,40 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             val top = accounts.filter { it.net > 0.5 }.take(20)
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth()) {
-                    Text("ACCOUNT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(120.dp))
+                    Text("ACCOUNT", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(120.dp))
                     cols.forEach { (label, _, _) ->
-                        Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(62.dp))
+                        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(62.dp))
                     }
-                    Text("DUE", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(70.dp))
+                    Text("DUE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(70.dp))
                 }
                 Divider()
                 top.forEach { acc ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                        Text(acc.party, fontSize = 9.sp, modifier = Modifier.width(120.dp).clickable { openParty = acc.party }, maxLines = 1)
+                        Text(acc.party, fontSize = 11.sp, modifier = Modifier.width(120.dp).clickable { openParty = acc.party }, maxLines = 1)
                         cols.forEach { (_, from, to) ->
                             val v = invoices.filter { it.buyer.trim().equals(acc.party, true) && it.whenMs >= from && it.whenMs < to }
                                 .sumOf { it.total }
-                            Text(if(v <= 0.5) "\u2013" else inr(v), fontSize = 8.sp,
+                            Text(if(v <= 0.5) "\u2013" else inr(v), fontSize = 10.sp,
                                 color = if(v <= 0.5) Color.Gray else Color(0xFF1A1A1A),
                                 modifier = Modifier.width(62.dp).clickable { if(v > 0.5) openParty = acc.party })
                         }
-                        Text(inr(acc.net), fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        Text(inr(acc.net), fontSize = 11.sp, fontWeight = FontWeight.Bold,
                             color = if(acc.net > 0.5) Color.Red else Color(0xFF2E7D32),
                             modifier = Modifier.width(70.dp).clickable { openParty = acc.party })
                     }
                     Divider(color = Color(0x10000000))
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text("TOTAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(120.dp))
+                    Text("TOTAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(120.dp))
                     cols.forEach { (_, from, to) ->
                         Text(inr(invoices.filter { it.whenMs >= from && it.whenMs < to }.sumOf { it.total }),
-                            fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(62.dp))
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(62.dp))
                     }
-                    Text(inr(top.sumOf { it.net }), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp))
+                    Text(inr(top.sumOf { it.net }), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp))
                 }
             }
             Text("What each account bought, month by month. Swipe sideways for the full year.",
-                fontSize = 8.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+                fontSize = 10.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
         }
 
         if(tab == "daybook" && filter.isNotBlank()) item {
@@ -4429,11 +4472,11 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             val safePage = page.coerceIn(0, pages - 1)
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text("DAY BOOK  " + shown.size + " entries", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                    Text("DAY BOOK  " + shown.size + " entries", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { if(safePage > 0) page = safePage - 1 }, enabled = safePage > 0) { Text("\u2039", fontSize = 16.sp) }
-                        Text((safePage + 1).toString() + " / " + pages, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { if(safePage < pages - 1) page = safePage + 1 }, enabled = safePage < pages - 1) { Text("\u203a", fontSize = 16.sp) }
+                        TextButton(onClick = { if(safePage > 0) page = safePage - 1 }, enabled = safePage > 0) { Text("\u2039", fontSize = 18.sp) }
+                        Text((safePage + 1).toString() + " / " + pages, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { if(safePage < pages - 1) page = safePage + 1 }, enabled = safePage < pages - 1) { Text("\u203a", fontSize = 18.sp) }
                     }
                 }
                 Divider()
@@ -4442,10 +4485,10 @@ fun <T> loadState(initial: T, key1: Any?, key2: Any? = null, loader: suspend () 
             Row(Modifier.padding(8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(it.party, fontWeight=FontWeight.Bold)
-                    Text(if(it.desc.isBlank()) it.date else it.date + "  \u00b7  " + it.desc, fontSize=10.sp)
+                    Text(if(it.desc.isBlank()) it.date else it.date + "  \u00b7  " + it.desc, fontSize=12.sp)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(if(it.type=="DEBIT") "OWES" else "PAID", color=if(it.type=="DEBIT") Color.Red else Color.Green, fontSize=10.sp)
+                    Text(if(it.type=="DEBIT") "OWES" else "PAID", color=if(it.type=="DEBIT") Color.Red else Color.Green, fontSize=12.sp)
                     Text("\u20b9${fmt(it.amount)}", fontWeight=FontWeight.Bold)
                 }
                 IconButton(onClick = {
@@ -4512,7 +4555,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
                 TextButton(onClick = { onDone() }) { Text("BACK") }
             }
             Text("Count by model. Anything different is recorded against " + activePerson(prefs) + ".",
-                fontSize = 10.sp, color = Color.Gray)
+                fontSize = 12.sp, color = Color.Gray)
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(note, {note=it}, label={Text("Note (e.g. month end count)")}, modifier=Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
@@ -4520,16 +4563,16 @@ fun StockAuditScreen(onDone: () -> Unit) {
                 OutlinedTextField(query, { query = it }, label = { Text("Model or IMEI") },
                     modifier = Modifier.weight(1f), singleLine = true)
                 Spacer(Modifier.width(6.dp))
-                Button(onClick = { scanOpen = true }, modifier = Modifier.padding(top = 4.dp)) { Text("SCAN", fontSize = 10.sp) }
+                Button(onClick = { scanOpen = true }, modifier = Modifier.padding(top = 4.dp)) { Text("SCAN", fontSize = 12.sp) }
             }
-            if(stock.isEmpty()) Text("No stock to count.", fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+            if(stock.isEmpty()) Text("No stock to count.", fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
 
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("MODEL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f))
-                Text("BOOK", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(38.dp))
-                Text("COUNT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(62.dp))
+                Text("MODEL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f))
+                Text("BOOK", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(38.dp))
+                Text("COUNT", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(62.dp))
                 Text("", modifier = Modifier.width(34.dp))
             }
             Divider()
@@ -4541,23 +4584,23 @@ fun StockAuditScreen(onDone: () -> Unit) {
             val diff = counted - book
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(list.first().model, fontSize = 10.sp, maxLines = 1)
+                    Text(list.first().model, fontSize = 12.sp, maxLines = 1)
                     Text((if(list.first().variant.isBlank()) "" else list.first().variant + "  ") +
                          "\u20b9" + inr(list.first().cost) +
                          (if(scanned.isNotEmpty() && list.any { e -> e.imeiList().any { scanned.contains(it) } })
                              "  \u00b7 scanned" else ""),
-                        fontSize = 7.sp, color = Color.Gray, maxLines = 1)
+                        fontSize = 9.sp, color = Color.Gray, maxLines = 1)
                 }
-                Text(book.toString(), fontSize = 10.sp, modifier = Modifier.width(38.dp))
+                Text(book.toString(), fontSize = 12.sp, modifier = Modifier.width(38.dp))
                 OutlinedTextField(
                     countedByGroup[key] ?: book.toString(),
                     { v -> countedByGroup = countedByGroup + (key to v) },
-                    modifier = Modifier.width(62.dp).height(46.dp), singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                    modifier = Modifier.width(62.dp).height(56.dp), singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 Text(if(diff == 0) "\u2713" else (if(diff > 0) "+" else "") + diff,
-                    fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     color = if(diff == 0) Color(0xFF2E7D32) else Color.Red, modifier = Modifier.width(34.dp))
             }
             Divider(color = Color(0x14000000))
@@ -4570,14 +4613,14 @@ fun StockAuditScreen(onDone: () -> Unit) {
             for((key, list) in groups) countedUnits += countedOf(key, list)
             val varianceValue = groups.sumOf { (key, list) -> (countedOf(key, list) - bookOf(list)) * list.first().cost }
             Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Book units", fontSize = 11.sp); Text(bookUnits.toString(), fontSize = 11.sp) }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Counted units", fontSize = 11.sp); Text(countedUnits.toString(), fontSize = 11.sp) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Book units", fontSize = 13.sp); Text(bookUnits.toString(), fontSize = 13.sp) }
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Counted units", fontSize = 13.sp); Text(countedUnits.toString(), fontSize = 13.sp) }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     Text("Variance", fontWeight = FontWeight.Bold)
                     Text((countedUnits - bookUnits).toString() + " units  \u00b7  \u20b9" + fmt(varianceValue),
                         fontWeight = FontWeight.Bold, color = if(countedUnits == bookUnits) Color(0xFF2E7D32) else Color.Red)
                 }
-                if(scanned.isNotEmpty()) Text(scanned.size.toString() + " unit(s) scanned", fontSize = 9.sp, color = Color(0xFF1565C0))
+                if(scanned.isNotEmpty()) Text(scanned.size.toString() + " unit(s) scanned", fontSize = 11.sp, color = Color(0xFF1565C0))
                 Button(onClick = {
                     saving = true
                     scope.launch {
@@ -4614,10 +4657,10 @@ fun StockAuditScreen(onDone: () -> Unit) {
                 Text("Previous audits", fontWeight = FontWeight.Bold)
                 audits.take(10).forEach { a ->
                     Column(Modifier.padding(vertical = 3.dp)) {
-                        Text(a.date + "  \u00b7  " + a.countedBy, fontSize = 11.sp)
+                        Text(a.date + "  \u00b7  " + a.countedBy, fontSize = 13.sp)
                         Text("book " + a.bookUnits + " \u00b7 counted " + a.countedUnits + " \u00b7 variance " + a.varianceUnits +
                              "  (\u20b9" + fmt(a.varianceValue) + ")" + (if(a.note.isBlank()) "" else "  \u00b7  " + a.note),
-                            fontSize = 9.sp, color = if(a.varianceUnits == 0) Color.Gray else Color.Red)
+                            fontSize = 11.sp, color = if(a.varianceUnits == 0) Color.Gray else Color.Red)
                     }
                     Divider()
                 }
@@ -4677,13 +4720,13 @@ fun BarcodeScannerDialog(onValue: (String) -> Unit, onClose: () -> Unit) {
                 })
             Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("SCAN", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("SCAN", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     TextButton(onClick = { onClose() }) { Text("CLOSE", color = Color.White) }
                 }
                 Spacer(Modifier.weight(1f))
                 Box(Modifier.fillMaxWidth().height(150.dp).border(2.dp, Color(0xFF2E7D32)))
                 Spacer(Modifier.height(10.dp))
-                Text("Hold the barcode inside the box", color = Color.White, fontSize = 12.sp)
+                Text("Hold the barcode inside the box", color = Color.White, fontSize = 14.sp)
                 Spacer(Modifier.weight(1f))
             }
         }
@@ -4716,13 +4759,13 @@ fun AutoSuggestField(label: String, value: String, onValueChange: (String) -> Un
             hits.forEach { o ->
                 DropdownMenuItem(
                     text = { Column {
-                        Text(o, fontSize = 12.sp)
-                        if(noteOf != null) Text(noteOf(o), fontSize = 9.sp, color = Color.Gray)
+                        Text(o, fontSize = 14.sp)
+                        if(noteOf != null) Text(noteOf(o), fontSize = 11.sp, color = Color.Gray)
                     } },
                     onClick = { onPick(o); focused = false; focusManager.clearFocus() })
             }
             if(allowNew && !exact) DropdownMenuItem(
-                text = { Text("+ Use \"" + q + "\" as new", fontSize = 12.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold) },
+                text = { Text("+ Use \"" + q + "\" as new", fontSize = 14.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold) },
                 onClick = { onPick(q); focused = false; focusManager.clearFocus() })
         }
     }
@@ -4736,24 +4779,24 @@ fun PickerField(label: String, value: String, options: List<String>, onPick: (St
     var expanded by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
     OutlinedButton(onClick = { expanded = true; q = "" }, modifier = modifier.height(52.dp)) {
-        Text(if(value.isBlank()) label else value, fontSize = 12.sp, maxLines = 1)
+        Text(if(value.isBlank()) label else value, fontSize = 14.sp, maxLines = 1)
     }
     if(expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Card(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.8f).background(Color.White)) {
             Column(Modifier.padding(14.dp).fillMaxSize()) {
-                Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 OutlinedTextField(q, {q=it}, label={Text("Search")}, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
                 val hits = options.filter { q.isBlank() || it.contains(q.trim(), true) }
                 Text(if(hits.size > 60) "60 of " + hits.size + " - keep typing" else hits.size.toString() + " shown",
-                    fontSize = 9.sp, color = Color.Gray)
+                    fontSize = 11.sp, color = Color.Gray)
                 val typed = q.trim()
                 if(allowNew && typed.isNotEmpty() && options.none { it.equals(typed, true) })
-                    Text("+ Use \"" + typed + "\" as new", fontSize = 12.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold,
+                    Text("+ Use \"" + typed + "\" as new", fontSize = 14.sp, color = Color(0xFFB26A00), fontWeight = FontWeight.Bold,
                         modifier = Modifier.fillMaxWidth().clickable { onPick(typed); expanded = false }.padding(vertical = 8.dp))
                 LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                     items(hits.take(60)) { o ->
-                        Text(o, fontSize = 13.sp, modifier = Modifier.fillMaxWidth()
+                        Text(o, fontSize = 15.sp, modifier = Modifier.fillMaxWidth()
                             .clickable { onPick(o); expanded = false }
                             .padding(vertical = 8.dp))
                     }
@@ -4832,9 +4875,9 @@ fun StockMasterScreen(onDone: () -> Unit) {
         onDismissRequest = { skuForModel = null },
         title = { Text("Add a SKU") },
         text = { Column {
-            Text("Brand: " + (skuForModel?.brand ?: "") + "   Model: " + (skuForModel?.name ?: ""), fontSize = 10.sp, color = Color.Gray)
+            Text("Brand: " + (skuForModel?.brand ?: "") + "   Model: " + (skuForModel?.name ?: ""), fontSize = 12.sp, color = Color.Gray)
             OutlinedTextField(skuCode, {skuCode=it}, label={Text("SKU from the box, e.g. E556B 8/128")}, modifier=Modifier.fillMaxWidth())
-            Text("The model already says 8/128, so only the SKU is needed here.", fontSize = 9.sp, color = Color.Gray)
+            Text("The model already says 8/128, so only the SKU is needed here.", fontSize = 11.sp, color = Color.Gray)
         } },
         confirmButton = { TextButton(onClick = {
             val m = skuForModel
@@ -4862,27 +4905,27 @@ fun StockMasterScreen(onDone: () -> Unit) {
         // a fixed-height card, so the lists inside get a real viewport and can scroll
         Card(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f).background(Color.White)) {
             Column(Modifier.padding(16.dp).fillMaxSize()) {
-                Text("What does " + coverFor + " supply?", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("Step 1: tap the brand. Step 2: tick the categories he supplies.", fontSize = 10.sp, color = Color.Gray)
+                Text("What does " + coverFor + " supply?", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("Step 1: tap the brand. Step 2: tick the categories he supplies.", fontSize = 12.sp, color = Color.Gray)
                 Spacer(Modifier.height(6.dp))
                 PickerField("Tap to choose the brand", coverBrand, brands, { coverBrand = it }, Modifier.fillMaxWidth())
                 val brandHits = brands.filter { it.contains(coverBrand, true) && coverBrand.isNotBlank() }
                 if(brandHits.isNotEmpty()) {
-                    Text("Tap to select", fontSize = 9.sp, color = Color.Gray)
+                    Text("Tap to select", fontSize = 11.sp, color = Color.Gray)
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 96.dp)) {
                         items(brandHits.take(20)) { b ->
-                            Text(b, fontSize = 12.sp, modifier = Modifier.fillMaxWidth()
+                            Text(b, fontSize = 14.sp, modifier = Modifier.fillMaxWidth()
                                 .clickable { coverBrand = b }
                                 .padding(vertical = 5.dp))
                         }
                     }
                 }
                 if(coverBrand.isNotBlank() && brands.any { it.equals(coverBrand.trim(), true) })
-                    Text("Selected: " + coverBrand.trim().uppercase(), fontSize = 10.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                    Text("Selected: " + coverBrand.trim().uppercase(), fontSize = 12.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
                 Divider(Modifier.padding(vertical = 6.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Step 2: categories", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(coverCats.size.toString() + " ticked", fontSize = 10.sp, color = Color(0xFF2E7D32))
+                    Text("Step 2: categories", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(coverCats.size.toString() + " ticked", fontSize = 12.sp, color = Color(0xFF2E7D32))
                 }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                     items(cats) { cat ->
@@ -4891,14 +4934,14 @@ fun StockMasterScreen(onDone: () -> Unit) {
                             .clickable { coverCats = if(on) coverCats - cat else coverCats + cat }
                             .padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = on, onCheckedChange = { coverCats = if(on) coverCats - cat else coverCats + cat })
-                            Text(cat, fontSize = 12.sp)
+                            Text(cat, fontSize = 14.sp)
                         }
                     }
                 }
                 Text(if(coverBrand.isBlank() || coverCats.isEmpty())
                         "Choose a brand and tick at least one category"
                      else coverFor + " \u2192 " + coverBrand.trim().uppercase() + " \u00b7 " + coverCats.joinToString(", "),
-                    fontSize = 9.sp, color = if(coverBrand.isBlank() || coverCats.isEmpty()) Color(0xFFB26A00) else Color(0xFF2E7D32))
+                    fontSize = 11.sp, color = if(coverBrand.isBlank() || coverCats.isEmpty()) Color(0xFFB26A00) else Color(0xFF2E7D32))
                 Row(Modifier.fillMaxWidth(), Arrangement.End) {
                     TextButton(onClick = { coverFor = ""; coverBrand = ""; coverCats = emptySet() }) { Text("CANCEL") }
                     Button(onClick = {
@@ -4923,7 +4966,7 @@ fun StockMasterScreen(onDone: () -> Unit) {
             listOf("models" to "Models", "brands" to "Brands", "distributors" to "Distributors").forEach { (id, label) ->
                 Button(onClick = { tab = id }, modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = if(tab == id) Color(0xFF2E7D32) else Color.LightGray)) {
-                    Text(label, fontSize = 9.sp, maxLines = 1, color = if(tab == id) Color.White else Color.Black)
+                    Text(label, fontSize = 11.sp, maxLines = 1, color = if(tab == id) Color.White else Color.Black)
                 }
             }
         }
@@ -4934,7 +4977,7 @@ fun StockMasterScreen(onDone: () -> Unit) {
             Card(Modifier.fillMaxWidth(0.98f).fillMaxHeight(0.92f).background(Color.White)) {
                 Column(Modifier.padding(10.dp).fillMaxSize()) {
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Text("Product matrix", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Product matrix", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         TextButton(onClick = { showMatrix = false }) { Text("CLOSE") }
                     }
                     OutlinedTextField(matrixQ, { matrixQ = it }, label = { Text("Search brand, model, variant or SKU") },
@@ -4942,7 +4985,7 @@ fun StockMasterScreen(onDone: () -> Unit) {
                     val rows = allSkus.filter { k -> matrixQ.isBlank() ||
                         k.brand.contains(matrixQ.trim(), true) || k.model.contains(matrixQ.trim(), true) ||
                         k.variant.contains(matrixQ.trim(), true) || k.sku.contains(matrixQ.trim(), true) }
-                    Text(rows.size.toString() + " of " + allSkus.size + " product(s)", fontSize = 9.sp, color = Color.Gray)
+                    Text(rows.size.toString() + " of " + allSkus.size + " product(s)", fontSize = 11.sp, color = Color.Gray)
                     Spacer(Modifier.height(3.dp))
                     // a real table: one shared scroll, so the header moves with the rows
                     val hScroll = rememberScrollState()
@@ -4952,13 +4995,13 @@ fun StockMasterScreen(onDone: () -> Unit) {
                     Row(Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).horizontalScroll(hScroll)) {
                         Column(Modifier.width(tableWidth)) {
                             Row(Modifier.padding(vertical = 5.dp)) {
-                                Text("BRAND", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colBrand))
-                                Text("MODEL", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colModel))
-                                Text("VARIANT", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colVar))
-                                Text("SKU", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colSku))
-                                Text("MRP", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colMrp))
-                                Text("GST", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colGst))
-                                Text("HSN", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colHsn))
+                                Text("BRAND", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colBrand))
+                                Text("MODEL", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colModel))
+                                Text("VARIANT", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colVar))
+                                Text("SKU", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colSku))
+                                Text("MRP", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colMrp))
+                                Text("GST", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colGst))
+                                Text("HSN", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(colHsn))
                             }
                         }
                     }
@@ -4967,21 +5010,21 @@ fun StockMasterScreen(onDone: () -> Unit) {
                             Row(Modifier.horizontalScroll(hScroll).padding(vertical = 3.dp)) {
                                 Column(Modifier.width(tableWidth)) {
                                     Row {
-                                        Text(k.brand, fontSize = 9.sp, modifier = Modifier.width(colBrand), maxLines = 1)
-                                        Text(k.model, fontSize = 9.sp, modifier = Modifier.width(colModel), maxLines = 1)
-                                        Text(if(k.variant.isBlank()) "-" else k.variant, fontSize = 9.sp, modifier = Modifier.width(colVar), maxLines = 1)
-                                        Text(k.sku, fontSize = 9.sp, modifier = Modifier.width(colSku), maxLines = 1)
-                                        Text(if(k.mrp > 0.0) inr(k.mrp) else "-", fontSize = 9.sp, modifier = Modifier.width(colMrp), maxLines = 1)
+                                        Text(k.brand, fontSize = 11.sp, modifier = Modifier.width(colBrand), maxLines = 1)
+                                        Text(k.model, fontSize = 11.sp, modifier = Modifier.width(colModel), maxLines = 1)
+                                        Text(if(k.variant.isBlank()) "-" else k.variant, fontSize = 11.sp, modifier = Modifier.width(colVar), maxLines = 1)
+                                        Text(k.sku, fontSize = 11.sp, modifier = Modifier.width(colSku), maxLines = 1)
+                                        Text(if(k.mrp > 0.0) inr(k.mrp) else "-", fontSize = 11.sp, modifier = Modifier.width(colMrp), maxLines = 1)
                                         Text(if(k.gstRate == k.gstRate.toLong().toDouble()) k.gstRate.toLong().toString() else k.gstRate.toString(),
-                                            fontSize = 9.sp, modifier = Modifier.width(colGst), maxLines = 1)
-                                        Text(k.hsn, fontSize = 9.sp, modifier = Modifier.width(colHsn), maxLines = 1)
+                                            fontSize = 11.sp, modifier = Modifier.width(colGst), maxLines = 1)
+                                        Text(k.hsn, fontSize = 11.sp, modifier = Modifier.width(colHsn), maxLines = 1)
                                     }
                                 }
                             }
                             Divider(color = Color(0x22000000))
                         }
                     }
-                    Text("Swipe sideways to read the full row.", fontSize = 8.sp, color = Color.Gray)
+                    Text("Swipe sideways to read the full row.", fontSize = 10.sp, color = Color.Gray)
                 }
             }
         }
@@ -4991,11 +5034,11 @@ fun StockMasterScreen(onDone: () -> Unit) {
             Card(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.9f).background(Color.White)) {
                 Column(Modifier.padding(14.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Text("Add a product", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Add a product", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         TextButton(onClick = { showAddProduct = false }) { Text("CLOSE") }
                     }
                     Text("A model can hold many variants; each variant is one sellable product with its own SKU.",
-                        fontSize = 9.sp, color = Color.Gray)
+                        fontSize = 11.sp, color = Color.Gray)
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth()) {
                         PickerField("Brand", newModelBrand, brands, { newModelBrand = it }, Modifier.weight(1f))
@@ -5014,7 +5057,7 @@ fun StockMasterScreen(onDone: () -> Unit) {
                     OutlinedTextField(newModelCode, { newModelCode = it.uppercase() },
                         label = { Text("Brand model code (optional)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Text("From the scheme letter or the price list, e.g. A576BG. When it is filled, a scheme or a price list matches this product exactly instead of by name.",
-                        fontSize = 8.sp, color = Color.Gray)
+                        fontSize = 10.sp, color = Color.Gray)
                     AutoSuggestField("SKU from the box, e.g. A235B 8/128", newModelSku, { newModelSku = it },
                         if(newModelName.isBlank()) emptyList()
                         else loadSkus(ctx).filter { it.model.equals(newModelName.trim(), true) &&
@@ -5031,7 +5074,7 @@ fun StockMasterScreen(onDone: () -> Unit) {
                     if(newModelBrand.isNotBlank() && newModelName.isNotBlank() && newModelSku.isNotBlank())
                         Text(newModelBrand + "  \u2192  " + newModelName.trim() +
                              (if(newModelVariant.isBlank()) "" else "  \u2192  " + newModelVariant.trim()) +
-                             "  \u2192  " + newModelSku.trim(), fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                             "  \u2192  " + newModelSku.trim(), fontSize = 11.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
                     Button(onClick = {
                         if(newModelBrand.isBlank() || newModelName.isBlank() || newModelSku.isBlank()) {
                             Toast.makeText(ctx, "Brand, model and SKU are needed", Toast.LENGTH_SHORT).show()
@@ -5059,8 +5102,8 @@ fun StockMasterScreen(onDone: () -> Unit) {
         if(tab == "models") {
             Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Find a product", fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    Text(models.size.toString() + " models \u00b7 " + countRows(ctx, "skus") + " SKUs", fontSize = 9.sp, color = Color.Gray)
+                    Text("Find a product", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text(models.size.toString() + " models \u00b7 " + countRows(ctx, "skus") + " SKUs", fontSize = 11.sp, color = Color.Gray)
                 }
                 OutlinedTextField(q, {q=it}, label={Text("Search model, SKU, variant or brand")}, modifier=Modifier.fillMaxWidth(),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search))
@@ -5071,19 +5114,19 @@ fun StockMasterScreen(onDone: () -> Unit) {
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = fOnlyNoSku, onCheckedChange = { fOnlyNoSku = it })
-                    Text("Only models with no SKU", fontSize = 10.sp)
+                    Text("Only models with no SKU", fontSize = 12.sp)
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { q=""; fBrand=""; fCat=""; fOnlyNoSku=false }) { Text("CLEAR", fontSize = 9.sp) }
+                    TextButton(onClick = { q=""; fBrand=""; fCat=""; fOnlyNoSku=false }) { Text("CLEAR", fontSize = 11.sp) }
                 }
                 val asking = q.isNotBlank() || fBrand.isNotBlank() || fCat.isNotBlank() || fOnlyNoSku
                 if(!asking) {
-                    Text("Type a model, a variant, an SKU or a brand to begin.", fontSize = 10.sp, color = Color.Gray)
-                    Text("Or pick a brand above to see everything it makes.", fontSize = 9.sp, color = Color.Gray)
+                    Text("Type a model, a variant, an SKU or a brand to begin.", fontSize = 12.sp, color = Color.Gray)
+                    Text("Or pick a brand above to see everything it makes.", fontSize = 11.sp, color = Color.Gray)
                 } else {
                     val hits = models.filter { matches(it) }
                     val shown = hits.take(20)
                     Text(if(hits.size > shown.size) shown.size.toString() + " of " + hits.size + " - keep typing to narrow"
-                         else hits.size.toString() + " model(s)", fontSize = 9.sp, color = Color.Gray)
+                         else hits.size.toString() + " model(s)", fontSize = 11.sp, color = Color.Gray)
                     Spacer(Modifier.height(4.dp))
                     shown.forEach { m ->
                         val its = skusOf(m)
@@ -5092,16 +5135,16 @@ fun StockMasterScreen(onDone: () -> Unit) {
                             Row(Modifier.fillMaxWidth().clickable { modelOpen = if(open) modelOpen - m.id else modelOpen + m.id },
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(m.brand + "  " + m.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(m.brand + "  " + m.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     val variants = its.map { it.variant }.filter { it.isNotBlank() }.distinct()
                                     Text(m.category + "  \u00b7  " + (if(its.isEmpty()) "no SKU yet"
                                             else variants.size.toString() + (if(variants.size == 1) " variant" else " variants") +
                                                  "  \u00b7  " + its.size + (if(its.size == 1) " SKU" else " SKUs")),
-                                        fontSize = 9.sp, color = if(its.isEmpty()) Color(0xFFB26A00) else Color.Gray)
+                                        fontSize = 11.sp, color = if(its.isEmpty()) Color(0xFFB26A00) else Color.Gray)
                                 }
-                                Text(if(open) "\u25b2" else "\u25bc", fontSize = 10.sp, color = Color.Gray)
-                                TextButton(onClick = { skuForModel = m; skuCode = "" }) { Text("+ SKU", fontSize = 9.sp) }
-                                Text("\u00d7", fontSize = 11.sp, color = Color.Red, modifier = Modifier.clickable {
+                                Text(if(open) "\u25b2" else "\u25bc", fontSize = 12.sp, color = Color.Gray)
+                                TextButton(onClick = { skuForModel = m; skuCode = "" }) { Text("+ SKU", fontSize = 11.sp) }
+                                Text("\u00d7", fontSize = 13.sp, color = Color.Red, modifier = Modifier.clickable {
                                     scope.launch { withContext(Dispatchers.IO) { deleteModel(ctx, m.id) }; reload++ }
                                 }.padding(horizontal = 6.dp))
                             }
@@ -5110,7 +5153,7 @@ fun StockMasterScreen(onDone: () -> Unit) {
                                      (if(vg.first.isBlank()) "" else "  \u2192  ") +
                                      vg.second.joinToString(", ") { it.sku } +
                                      (if(vg.second.first().mrp > 0.0) "  \u00b7  MRP \u20b9" + inr(vg.second.first().mrp) else ""),
-                                    fontSize = 9.sp, color = Color(0xFF2E7D32))
+                                    fontSize = 11.sp, color = Color(0xFF2E7D32))
                             }
                         }
                         Divider()
@@ -5119,23 +5162,23 @@ fun StockMasterScreen(onDone: () -> Unit) {
             }}
 
             Row(Modifier.fillMaxWidth()) {
-                Button(onClick = { showAddProduct = true }, modifier = Modifier.weight(1f)) { Text("+ ADD A PRODUCT", fontSize = 11.sp) }
+                Button(onClick = { showAddProduct = true }, modifier = Modifier.weight(1f)) { Text("+ ADD A PRODUCT", fontSize = 13.sp) }
                 Spacer(Modifier.width(5.dp))
-                OutlinedButton(onClick = { showMatrix = true }, modifier = Modifier.weight(1f)) { Text("PRODUCT MATRIX", fontSize = 11.sp) }
+                OutlinedButton(onClick = { showMatrix = true }, modifier = Modifier.weight(1f)) { Text("PRODUCT MATRIX", fontSize = 13.sp) }
             }
         }
 
         if(tab == "brands") {
             Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(12.dp)) {
-                Text("Brands (" + brands.size + ")", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("Brands (" + brands.size + ")", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 OutlinedTextField(brandQ, {brandQ=it}, label={Text("Search brand")}, modifier=Modifier.fillMaxWidth())
                 val shown = brands.filter { brandQ.isBlank() || it.contains(brandQ.trim(), true) }.take(40)
                 Text(if(shown.size < brands.filter { brandQ.isBlank() || it.contains(brandQ.trim(), true) }.size) "40 of many - keep typing" else shown.size.toString() + " shown",
-                    fontSize = 9.sp, color = Color.Gray)
+                    fontSize = 11.sp, color = Color.Gray)
                 shown.forEach { b ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(b, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                        Text("\u00d7", fontSize = 12.sp, color = Color.Red, modifier = Modifier.clickable {
+                        Text(b, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text("\u00d7", fontSize = 14.sp, color = Color.Red, modifier = Modifier.clickable {
                             scope.launch { withContext(Dispatchers.IO) { deleteBrand(ctx, b) }; reload++ }
                         }.padding(horizontal = 8.dp))
                     }
@@ -5154,12 +5197,12 @@ fun StockMasterScreen(onDone: () -> Unit) {
             }}
 
             Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(12.dp)) {
-                Text("Categories (" + cats.size + ")", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("Categories (" + cats.size + ")", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 OutlinedTextField(catQ, {catQ=it}, label={Text("Search category")}, modifier=Modifier.fillMaxWidth())
                 cats.filter { catQ.isBlank() || it.contains(catQ.trim(), true) }.take(40).forEach { c ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(c, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                        Text("\u00d7", fontSize = 12.sp, color = Color.Red, modifier = Modifier.clickable {
+                        Text(c, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text("\u00d7", fontSize = 14.sp, color = Color.Red, modifier = Modifier.clickable {
                             scope.launch { withContext(Dispatchers.IO) { deleteCategory(ctx, c) }; reload++ }
                         }.padding(horizontal = 8.dp))
                     }
@@ -5180,26 +5223,26 @@ fun StockMasterScreen(onDone: () -> Unit) {
 
         if(tab == "distributors") {
             Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(12.dp)) {
-                Text("Distributors (" + dists.size + ")", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("Distributors (" + dists.size + ")", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 OutlinedTextField(distQ, {distQ=it}, label={Text("Search distributor")}, modifier=Modifier.fillMaxWidth())
                 dists.filter { distQ.isBlank() || it.name.contains(distQ.trim(), true) }.forEach { d ->
                     val cover = loadCoverage(ctx, d.name)
                     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(d.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Text("limit \u20b9" + fmt(d.creditLimit) + "  \u00b7  " + d.creditDays + " days", fontSize = 9.sp, color = Color.Gray)
+                                Text(d.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("limit \u20b9" + fmt(d.creditLimit) + "  \u00b7  " + d.creditDays + " days", fontSize = 11.sp, color = Color.Gray)
                             }
-                            TextButton(onClick = { coverFor = d.name; coverBrand = ""; coverCats = emptySet() }) { Text("SUPPLIES", fontSize = 9.sp) }
-                            Text("\u00d7", fontSize = 12.sp, color = Color.Red, modifier = Modifier.clickable {
+                            TextButton(onClick = { coverFor = d.name; coverBrand = ""; coverCats = emptySet() }) { Text("SUPPLIES", fontSize = 11.sp) }
+                            Text("\u00d7", fontSize = 14.sp, color = Color.Red, modifier = Modifier.clickable {
                                 scope.launch { withContext(Dispatchers.IO) { deleteDistributor(ctx, d.id) }; reload++ }
                             }.padding(horizontal = 6.dp))
                         }
-                        if(cover.isEmpty()) Text("Nothing set yet - tap SUPPLIES", fontSize = 9.sp, color = Color(0xFFB26A00))
+                        if(cover.isEmpty()) Text("Nothing set yet - tap SUPPLIES", fontSize = 11.sp, color = Color(0xFFB26A00))
                         else cover.forEach { pair ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(pair.first + " \u2192 " + pair.second.replace(",", ", "), fontSize = 9.sp, color = Color(0xFF2E7D32), modifier = Modifier.weight(1f))
-                                Text("\u00d7", fontSize = 11.sp, color = Color.Red, modifier = Modifier.clickable {
+                                Text(pair.first + " \u2192 " + pair.second.replace(",", ", "), fontSize = 11.sp, color = Color(0xFF2E7D32), modifier = Modifier.weight(1f))
+                                Text("\u00d7", fontSize = 13.sp, color = Color.Red, modifier = Modifier.clickable {
                                     scope.launch { withContext(Dispatchers.IO) { deleteCoverage(ctx, d.name, pair.first) }; reload++ }
                                 }.padding(horizontal = 6.dp))
                             }
@@ -5265,29 +5308,29 @@ fun GrnScreen(onDone: () -> Unit) {
             Text("RECEIVED (GRN)", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { onDone() }) { Text("BACK") }
         }
-        Text("One challan, one brand, one number. A GRN is pending until its serials are entered.", fontSize = 10.sp, color = Color.Gray)
+        Text("One challan, one brand, one number. A GRN is pending until its serials are entered.", fontSize = 12.sp, color = Color.Gray)
         Spacer(Modifier.height(6.dp))
         Button(onClick = { showReceive = true }, modifier = Modifier.fillMaxWidth()) { Text("NEW RECEIPT") }
         Spacer(Modifier.height(8.dp))
-        if(grns.isEmpty()) Text("Nothing received yet.", fontSize = 11.sp)
+        if(grns.isEmpty()) Text("Nothing received yet.", fontSize = 13.sp)
         grns.forEach { g ->
             Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(12.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     Text(g.no, fontWeight = FontWeight.Bold)
                     Text("\u20b9" + fmt(g.total), fontWeight = FontWeight.Bold)
                 }
-                Text(g.date + "  \u00b7  " + g.distributor + (if(g.brand.isBlank()) "" else "  \u00b7  " + g.brand), fontSize = 10.sp, maxLines = 1)
+                Text(g.date + "  \u00b7  " + g.distributor + (if(g.brand.isBlank()) "" else "  \u00b7  " + g.brand), fontSize = 12.sp, maxLines = 1)
                 val pending = pendingUnitCount(ctx, g.id)
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Text(if(pending > 0) "PENDING " + pending + " serials" else "POSTED \u00b7 stock in",
-                        fontSize = 10.sp, color = if(pending > 0) Color(0xFFB26A00) else Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                        fontSize = 12.sp, color = if(pending > 0) Color(0xFFB26A00) else Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
                     if(pending > 0) TextButton(onClick = {
                         val line = grnLines(ctx, g.id).firstOrNull { l -> unitsForGrn(ctx, g.id).any { it.status == "PENDING" && it.sku == l.second.sku } }
                         if(line != null) serialTarget = g.id to line.first
-                    }) { Text("ENTER SERIALS", fontSize = 10.sp) }
+                    }) { Text("ENTER SERIALS", fontSize = 12.sp) }
                 }
                 grnLines(ctx, g.id).forEach { (_, l) ->
-                    Text(l.model + (if(l.variant.isBlank()) "" else " " + l.variant) + "  \u00d7 " + l.units + "  \u00b7  " + l.sku + "  \u00b7  \u20b9" + inr(l.price), fontSize = 9.sp, color = Color.Gray, maxLines = 1)
+                    Text(l.model + (if(l.variant.isBlank()) "" else " " + l.variant) + "  \u00d7 " + l.units + "  \u00b7  " + l.sku + "  \u00b7  \u20b9" + inr(l.price), fontSize = 11.sp, color = Color.Gray, maxLines = 1)
                 }
             }}
         }
@@ -5338,11 +5381,11 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
         onDismissRequest = { pickDist = false },
         title = { Text("Distributor") },
         text = { Column {
-            if(dists.isEmpty()) Text("No distributors yet. Add one under Stock \u2192 MASTER.", fontSize = 11.sp)
+            if(dists.isEmpty()) Text("No distributors yet. Add one under Stock \u2192 MASTER.", fontSize = 13.sp)
             if(dists.size > 6) OutlinedTextField(distQuery, {distQuery=it}, label={Text("Search")}, modifier=Modifier.fillMaxWidth())
             Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 360.dp)) {
                 dists.filter { distQuery.isBlank() || it.name.contains(distQuery.trim(), true) }.forEach { d ->
-                    Text(d.name, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { dist = d.name; pickDist = false; distQuery = "" }.padding(vertical = 6.dp))
+                    Text(d.name, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { dist = d.name; pickDist = false; distQuery = "" }.padding(vertical = 6.dp))
                 }
             }
         } },
@@ -5356,17 +5399,17 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
             title = { Text("Brand") },
             text = { Column {
                 if(dist.isBlank()) {
-                    Text("Choose the distributor first - his brands are what you may receive.", fontSize = 10.sp, color = Color(0xFFB26A00))
+                    Text("Choose the distributor first - his brands are what you may receive.", fontSize = 12.sp, color = Color(0xFFB26A00))
                 } else if(hisBrands.isEmpty()) {
-                    Text("Nothing set for " + dist + " yet, so every brand is offered. Set his coverage under Stock \u2192 MASTER \u2192 SUPPLIES.", fontSize = 10.sp, color = Color(0xFFB26A00))
+                    Text("Nothing set for " + dist + " yet, so every brand is offered. Set his coverage under Stock \u2192 MASTER \u2192 SUPPLIES.", fontSize = 12.sp, color = Color(0xFFB26A00))
                 } else {
-                    Text("What " + dist + " supplies", fontSize = 10.sp, color = Color(0xFF2E7D32))
+                    Text("What " + dist + " supplies", fontSize = 12.sp, color = Color(0xFF2E7D32))
                 }
                 OutlinedTextField(brandQuery, {brandQuery=it}, label={Text("Search")}, modifier=Modifier.fillMaxWidth(),
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search))
                 Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 340.dp)) {
                     offered.filter { brandQuery.isBlank() || it.contains(brandQuery.trim(), true) }.forEach { b ->
-                        Text(b, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { brand = b; pickBrand = false; brandQuery = "" }.padding(vertical = 6.dp))
+                        Text(b, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { brand = b; pickBrand = false; brandQuery = "" }.padding(vertical = 6.dp))
                     }
                 }
             } },
@@ -5377,18 +5420,18 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
         onDismissRequest = { newSkuFor = null },
         title = { Text("New SKU - create it here") },
         text = { Column {
-            Text("SKU  " + (newSkuFor ?: ""), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("Brand: " + brand, fontSize = 10.sp, color = Color.Gray)
+            Text("SKU  " + (newSkuFor ?: ""), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("Brand: " + brand, fontSize = 12.sp, color = Color.Gray)
             OutlinedTextField(nsModel, {nsModel=it}, label={Text("Model, e.g. GALAXY F56 5G 8/128")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
             // pick one that already exists instead of retyping it
             val existing = loadModels(ctx).filter {
                 it.brand.equals(brand, true) && (nsModel.isBlank() || it.name.contains(nsModel.trim(), true))
             }.take(6)
             if(existing.isNotEmpty()) {
-                Text("Or pick an existing model", fontSize = 9.sp, color = Color.Gray)
+                Text("Or pick an existing model", fontSize = 11.sp, color = Color.Gray)
                 Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 110.dp)) {
                     existing.forEach { m ->
-                        Text(m.name, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().clickable { nsModel = m.name; nsCategory = m.category }.padding(vertical = 3.dp))
+                        Text(m.name, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().clickable { nsModel = m.name; nsCategory = m.category }.padding(vertical = 3.dp))
                     }
                 }
             }
@@ -5410,7 +5453,7 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
             OutlinedTextField(nsMrp, {nsMrp=it}, label={Text("MRP - the shelf price on the box")}, modifier=Modifier.fillMaxWidth(), singleLine = true,
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
             OutlinedTextField(nsHsn, {nsHsn=it}, label={Text("HSN")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
-            Text("Saving creates the model if it is new, and adds the line to this challan.", fontSize = 9.sp, color = Color(0xFF2E7D32))
+            Text("Saving creates the model if it is new, and adds the line to this challan.", fontSize = 11.sp, color = Color(0xFF2E7D32))
         } },
         confirmButton = { TextButton(onClick = {
             val sku = newSkuFor ?: return@TextButton
@@ -5440,7 +5483,7 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
 
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("NEW RECEIPT", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("NEW RECEIPT", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { onDone() }) { Text("BACK") }
         }
         Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
@@ -5522,10 +5565,10 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
                 modifier = Modifier.fillMaxWidth(),
                 allowNew = true)
             val known = findSku(ctx, lSku)
-            if(known != null) Text("= " + known.model + (if(known.variant.isBlank()) "" else "  \u00b7  " + known.variant) + "  \u00b7  " + known.category, fontSize = 10.sp, color = Color(0xFF2E7D32))
+            if(known != null) Text("= " + known.model + (if(known.variant.isBlank()) "" else "  \u00b7  " + known.variant) + "  \u00b7  " + known.category, fontSize = 12.sp, color = Color(0xFF2E7D32))
             else if(lSku.isNotBlank() && lModel.isNotBlank()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("New SKU - not in the master yet", fontSize = 10.sp, color = Color(0xFFB26A00), modifier = Modifier.weight(1f))
-                TextButton(onClick = { newSkuFor = lSku.trim(); nsModel = lModel; nsCategory = "Mobile" }) { Text("CREATE IT", fontSize = 10.sp) }
+                Text("New SKU - not in the master yet", fontSize = 12.sp, color = Color(0xFFB26A00), modifier = Modifier.weight(1f))
+                TextButton(onClick = { newSkuFor = lSku.trim(); nsModel = lModel; nsCategory = "Mobile" }) { Text("CREATE IT", fontSize = 12.sp) }
             }
             Row {
                 OutlinedTextField(lUnits, {lUnits=it}, label={Text("Units")}, modifier=Modifier.weight(0.6f), keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
@@ -5553,20 +5596,20 @@ fun ReceiveScreen(onDone: () -> Unit, onSavedGrn: (Long) -> Unit = { onDone() })
             lines.forEachIndexed { i, l ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(l.model + (if(l.variant.isBlank()) "" else " " + l.variant) + "  \u00d7 " + l.units, fontSize = 11.sp, maxLines = 1)
-                        Text(l.sku + "  \u00b7  " + identLabel(l.identType), fontSize = 9.sp, color = Color(0xFF2E7D32))
+                        Text(l.model + (if(l.variant.isBlank()) "" else " " + l.variant) + "  \u00d7 " + l.units, fontSize = 13.sp, maxLines = 1)
+                        Text(l.sku + "  \u00b7  " + identLabel(l.identType), fontSize = 11.sp, color = Color(0xFF2E7D32))
                     }
-                    Text("\u20b9" + fmt(l.units * l.price), fontSize = 11.sp)
+                    Text("\u20b9" + fmt(l.units * l.price), fontSize = 13.sp)
                     TextButton(onClick = { lines = lines.filterIndexed { j, _ -> j != i } }) { Text("\u00d7", color = Color.Red) }
                 }
             }
             Divider(Modifier.padding(vertical = 4.dp))
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Taxable", fontSize = 11.sp); Text("\u20b9" + fmt(taxable), fontSize = 11.sp) }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("GST", fontSize = 11.sp); Text("\u20b9" + fmt(gstTotal), fontSize = 11.sp) }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Taxable", fontSize = 13.sp); Text("\u20b9" + fmt(taxable), fontSize = 13.sp) }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("GST", fontSize = 13.sp); Text("\u20b9" + fmt(gstTotal), fontSize = 13.sp) }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Total", fontWeight = FontWeight.Bold); Text("\u20b9" + fmt(total), fontWeight = FontWeight.Bold) }
             if(paperVal > 0.0) Text(
                 if(abs(gap) < 1.0) "\u2713 matches the challan" else "paper \u20b9" + fmt(paperVal) + "  \u00b7  gap \u20b9" + fmt(gap),
-                fontSize = 10.sp, color = if(abs(gap) < 1.0) Color(0xFF2E7D32) else Color.Red)
+                fontSize = 12.sp, color = if(abs(gap) < 1.0) Color(0xFF2E7D32) else Color.Red)
             Button(onClick = {
                 if(dist.isBlank() || brand.isBlank() || no.isBlank()) {
                     Toast.makeText(ctx, "Distributor, brand and challan number are required", Toast.LENGTH_SHORT).show()
@@ -5665,40 +5708,40 @@ fun SerialScreen(grnId: Long, lineId: Long, onDone: () -> Unit) {
 
     Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("ENTER SERIALS", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("ENTER SERIALS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { onDone() }) { Text("BACK") }
         }
         Text((grn?.no ?: "") + "  \u00b7  " + (grn?.distributor ?: "") + (if((grn?.brand ?: "").isBlank()) "" else "  \u00b7  " + grn!!.brand),
-            fontSize = 10.sp, color = Color.Gray)
+            fontSize = 12.sp, color = Color.Gray)
         Text("Line " + (idx + 1) + " of " + pendingLines.size + "  \u00b7  " + doneUnits + " of " + totalUnits + " serials entered",
-            fontSize = 10.sp, color = Color(0xFF1565C0), fontWeight = FontWeight.Bold)
+            fontSize = 12.sp, color = Color(0xFF1565C0), fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
-        Text(line.model + (if(line.variant.isBlank()) "" else "  \u00b7  " + line.variant), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(line.sku + "  \u00b7  " + identLabel(ident) + "  \u00b7  " + pendingUnits.size + " unit(s)", fontSize = 10.sp, color = Color(0xFFB26A00))
+        Text(line.model + (if(line.variant.isBlank()) "" else "  \u00b7  " + line.variant), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(line.sku + "  \u00b7  " + identLabel(ident) + "  \u00b7  " + pendingUnits.size + " unit(s)", fontSize = 12.sp, color = Color(0xFFB26A00))
         Spacer(Modifier.height(6.dp))
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { scanning = rows.indexOfFirst { it.first.isBlank() }.let { if(it < 0) 0 else it } },
-                modifier = Modifier.weight(1f)) { Text("SCAN NEXT", fontSize = 11.sp) }
+                modifier = Modifier.weight(1f)) { Text("SCAN NEXT", fontSize = 13.sp) }
             Spacer(Modifier.width(6.dp))
-            Text(filled.toString() + " of " + rows.size, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            Text(filled.toString() + " of " + rows.size, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 color = if(filled == rows.size) Color(0xFF2E7D32) else Color(0xFFB26A00))
         }
         Spacer(Modifier.height(6.dp))
 
         Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(6.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                Text("#", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(18.dp))
-                Text(if(ident == "IMEI") "IMEI (15 digits)" else "SERIAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray,
+                Text("#", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(18.dp))
+                Text(if(ident == "IMEI") "IMEI (15 digits)" else "SERIAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray,
                     modifier = Modifier.weight(1f))
-                if(needsTwo) Text("OUTDOOR", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(90.dp))
+                if(needsTwo) Text("OUTDOOR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(90.dp))
                 Text("", modifier = Modifier.width(26.dp))
             }
             Divider()
             rows.indices.forEach { i ->
                 val st = statusOf(i)
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text((i + 1).toString(), fontSize = 9.sp, color = Color.Gray, modifier = Modifier.width(18.dp))
+                    Text((i + 1).toString(), fontSize = 11.sp, color = Color.Gray, modifier = Modifier.width(18.dp))
                     OutlinedTextField(
                         rows[i].first,
                         { v ->
@@ -5711,31 +5754,31 @@ fun SerialScreen(grnId: Long, lineId: Long, onDone: () -> Unit) {
                         },
                         modifier = Modifier.weight(1f).height(52.dp),
                         singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
                         keyboardOptions = KeyboardOptions(keyboardType = if(ident == "IMEI") KeyboardType.Number else KeyboardType.Text,
                             imeAction = ImeAction.Next, autoCorrect = false),
                         trailingIcon = { if(rows[i].first.isNotBlank())
-                            TextButton(onClick = { scanning = i }, contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp)) { Text("\u25a3", fontSize = 12.sp) } })
+                            TextButton(onClick = { scanning = i }, contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp)) { Text("\u25a3", fontSize = 14.sp) } })
                     if(needsTwo) {
                         Spacer(Modifier.width(4.dp))
                         OutlinedTextField(rows[i].second, { v -> rows = rows.toMutableList().also { it[i] = rows[i].first to v } },
                             modifier = Modifier.width(90.dp).height(52.dp), singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrect = false))
                     }
                     Text(if(st == "ok") "\u2713" else if(st.isEmpty()) "" else "!",
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         color = if(st == "ok") Color(0xFF2E7D32) else if(st.isEmpty()) Color.Gray else Color.Red,
                         modifier = Modifier.width(26.dp))
                 }
                 if(st.isNotEmpty() && st != "ok")
-                    Text("row " + (i + 1) + ": " + st, fontSize = 8.sp, color = Color.Red, modifier = Modifier.padding(start = 18.dp))
+                    Text("row " + (i + 1) + ": " + st, fontSize = 10.sp, color = Color.Red, modifier = Modifier.padding(start = 18.dp))
                 Divider(color = Color(0x18000000))
             }
         }}
 
         val ready = rows.indices.filter { i -> valid(rows[i].first.trim()) && statusOf(i) == "ok" }
-        Text("Duplicates, short numbers and serials already in stock are not saved.", fontSize = 9.sp, color = Color.Gray)
+        Text("Duplicates, short numbers and serials already in stock are not saved.", fontSize = 11.sp, color = Color.Gray)
         Spacer(Modifier.height(4.dp))
         Button(onClick = {
             if(ready.isEmpty()) { Toast.makeText(ctx, "No valid serials to save", Toast.LENGTH_SHORT).show(); return@Button }
@@ -5794,9 +5837,9 @@ fun PurchaseScreen(onDone: () -> Unit) {
         onDismissRequest = { pickDist = false },
         title = { Text("Distributor") },
         text = { Column {
-            if(dists.isEmpty()) Text("No distributors yet - add one under Stock -> MASTER DATA.", fontSize = 11.sp)
+            if(dists.isEmpty()) Text("No distributors yet - add one under Stock -> MASTER DATA.", fontSize = 13.sp)
             dists.forEach { d ->
-                Text(d.name, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { dist = d.name; pickDist = false }.padding(vertical = 6.dp))
+                Text(d.name, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { dist = d.name; pickDist = false }.padding(vertical = 6.dp))
             }
         } },
         confirmButton = { TextButton(onClick = { pickDist = false }) { Text("CLOSE") } }
@@ -5834,7 +5877,7 @@ fun PurchaseScreen(onDone: () -> Unit) {
                 OutlinedTextField(lHsn, {lHsn=it}, label={Text("HSN")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             }
             OutlinedTextField(lSerials, {lSerials=it}, label={Text("IMEI / serials - one per line")}, minLines=2, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
-            Text("Serials override quantity: three serials means three units.", fontSize = 9.sp, color = Color.Gray)
+            Text("Serials override quantity: three serials means three units.", fontSize = 11.sp, color = Color.Gray)
             Button(onClick = {
                 if(lModel.isNotBlank() && (lCost.toDoubleOrNull() ?: 0.0) > 0.0) {
                     val serialCount = lSerials.split("\n", ",", " ").map { it.trim() }.filter { it.isNotBlank() }.distinct().size
@@ -5851,18 +5894,18 @@ fun PurchaseScreen(onDone: () -> Unit) {
             lines.forEachIndexed { i, l ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(l.model + "  \u00d7 " + l.qty, fontSize = 11.sp, maxLines = 1)
-                        Text(l.brand + " \u00b7 " + l.category + " \u00b7 \u20b9" + fmt(l.cost) + " + " + fmt(l.gstRate) + "%", fontSize = 9.sp, color = Color.Gray, maxLines = 1)
+                        Text(l.model + "  \u00d7 " + l.qty, fontSize = 13.sp, maxLines = 1)
+                        Text(l.brand + " \u00b7 " + l.category + " \u00b7 \u20b9" + fmt(l.cost) + " + " + fmt(l.gstRate) + "%", fontSize = 11.sp, color = Color.Gray, maxLines = 1)
                     }
-                    Text("\u20b9" + fmt(l.qty * l.cost * (1 + l.gstRate / 100.0)), fontSize = 11.sp)
+                    Text("\u20b9" + fmt(l.qty * l.cost * (1 + l.gstRate / 100.0)), fontSize = 13.sp)
                     TextButton(onClick = { lines = lines.filterIndexed { j, _ -> j != i } }) { Text("\u00d7", color = Color.Red) }
                 }
             }
             Divider(Modifier.padding(vertical = 4.dp))
             val taxable = purchaseTaxable(lines)
             val gst = purchaseGst(lines)
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Taxable", fontSize = 11.sp); Text("\u20b9" + fmt(taxable), fontSize = 11.sp) }
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("GST (input credit)", fontSize = 11.sp); Text("\u20b9" + fmt(gst), fontSize = 11.sp) }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Taxable", fontSize = 13.sp); Text("\u20b9" + fmt(taxable), fontSize = 13.sp) }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("GST (input credit)", fontSize = 13.sp); Text("\u20b9" + fmt(gst), fontSize = 13.sp) }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Invoice total", fontWeight = FontWeight.Bold); Text("\u20b9" + fmt(taxable + gst), fontWeight = FontWeight.Bold) }
             Button(onClick = {
                 if(dist.isBlank()) {
@@ -5890,10 +5933,10 @@ fun PurchaseScreen(onDone: () -> Unit) {
             recent.take(10).forEach { p ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
-                        Text(p.distributor + "  \u00b7  " + p.invoiceNo, fontSize = 11.sp, maxLines = 1)
-                        Text(p.date + (if(p.creditDays > 0) "  \u00b7  " + p.creditDays + " days credit" else ""), fontSize = 9.sp, color = Color.Gray)
+                        Text(p.distributor + "  \u00b7  " + p.invoiceNo, fontSize = 13.sp, maxLines = 1)
+                        Text(p.date + (if(p.creditDays > 0) "  \u00b7  " + p.creditDays + " days credit" else ""), fontSize = 11.sp, color = Color.Gray)
                     }
-                    Text("\u20b9" + fmt(p.total), fontSize = 11.sp)
+                    Text("\u20b9" + fmt(p.total), fontSize = 13.sp)
                 }
             }
         }}
@@ -5941,18 +5984,18 @@ fun PurchaseScreen(onDone: () -> Unit) {
             onDismissRequest = { adjustFor = null; adjustNote = "" },
             title = { Text("Adjust stock") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 360.dp)) {
-                Text(e.model, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                if(e.imeiLabel().isNotBlank()) Text(e.imeiLabel(), fontSize = 10.sp, color = Color.Gray, maxLines = 2)
-                Text("On hand " + e.qty + "  \u00b7  cost \u20b9" + inr(e.cost), fontSize = 10.sp, color = Color.Gray)
+                Text(e.model, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                if(e.imeiLabel().isNotBlank()) Text(e.imeiLabel(), fontSize = 12.sp, color = Color.Gray, maxLines = 2)
+                Text("On hand " + e.qty + "  \u00b7  cost \u20b9" + inr(e.cost), fontSize = 12.sp, color = Color.Gray)
                 Spacer(Modifier.height(8.dp))
-                Text("Why is the count changing?", fontSize = 10.sp, color = Color.Gray)
+                Text("Why is the count changing?", fontSize = 12.sp, color = Color.Gray)
                 listOf("Damage", "Count error", "Returned to distributor", "Sample / demo", "Other").forEach { r ->
                     OutlinedButton(onClick = { adjustNote = r }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(adjustNote == r) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text(r, fontSize = 10.sp, color = if(adjustNote == r) Color.White else Color.Black)
+                        Text(r, fontSize = 12.sp, color = if(adjustNote == r) Color.White else Color.Black)
                     }
                 }
-                Text("Every adjustment is recorded with the reason and who did it.", fontSize = 9.sp, color = Color(0xFF2E7D32))
+                Text("Every adjustment is recorded with the reason and who did it.", fontSize = 11.sp, color = Color(0xFF2E7D32))
             } },
             confirmButton = {
                 Row {
@@ -5985,15 +6028,15 @@ fun PurchaseScreen(onDone: () -> Unit) {
         Text("STOCK", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
             Button(onClick = { showGrn = true }, modifier = Modifier.weight(1f)) {
-                Text("RECEIVED", fontSize = 11.sp, maxLines = 1)
+                Text("RECEIVED", fontSize = 13.sp, maxLines = 1)
             }
             Spacer(Modifier.width(5.dp))
             OutlinedButton(onClick = { showAudit = true }, modifier = Modifier.weight(1f)) {
-                Text("AUDIT", fontSize = 11.sp, maxLines = 1)
+                Text("AUDIT", fontSize = 13.sp, maxLines = 1)
             }
             Spacer(Modifier.width(5.dp))
             OutlinedButton(onClick = { showMaster = true }, modifier = Modifier.weight(1f)) {
-                Text("MASTER", fontSize = 11.sp, maxLines = 1)
+                Text("MASTER", fontSize = 13.sp, maxLines = 1)
             }
         }
         if(loadingStock) LoadingRow("Reading stock...")
@@ -6009,26 +6052,26 @@ fun PurchaseScreen(onDone: () -> Unit) {
             val awaiting = pendingIdentCount(ctx)
             if(awaiting > 0) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Awaiting serials", color = Color(0xFFB26A00)); Text("$awaiting units", color = Color(0xFFB26A00)) }
             Divider(Modifier.padding(vertical = 5.dp))
-            Text("Brand wise", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Brand wise", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             val byBrand = stock.groupBy { if(it.brand.isBlank()) "UNBRANDED" else it.brand }
             byBrand.entries.sortedByDescending { e -> e.value.sumOf { it.cost * it.qty } }.take(12).forEach { e ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), Arrangement.SpaceBetween) {
-                    Text(e.key + "  (" + e.value.sumOf { it.qty } + ")", fontSize = 10.sp)
-                    Text("\u20b9" + fmt(e.value.sumOf { it.cost * it.qty }), fontSize = 10.sp)
+                    Text(e.key + "  (" + e.value.sumOf { it.qty } + ")", fontSize = 12.sp)
+                    Text("\u20b9" + fmt(e.value.sumOf { it.cost * it.qty }), fontSize = 12.sp)
                 }
             }
             Divider(Modifier.padding(vertical = 5.dp))
-            Text("Stock ageing \u2014 days since received", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Stock ageing \u2014 days since received", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text("How long each unit has sat on your shelf. This is not the distributor's credit period.",
-                fontSize = 8.sp, color = Color.Gray)
+                fontSize = 10.sp, color = Color.Gray)
             val today = System.currentTimeMillis()
             val ageOf = { e: StockEntry -> try { (today - SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).parse(e.addedOn)!!.time) / 86400000L } catch(ex: Exception) { 0L } }
             val buckets = listOf("0-30" to (0L..30L), "31-60" to (31L..60L), "61-90" to (61L..90L), "90+" to (91L..100000L))
             buckets.forEach { (label, range) ->
                 val inBucket = stock.filter { ageOf(it) in range }
                 if(inBucket.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), Arrangement.SpaceBetween) {
-                    Text(label + " days in shop  (" + inBucket.sumOf { it.qty } + " units)", fontSize = 10.sp)
-                    Text("\u20b9" + fmt(inBucket.sumOf { it.cost * it.qty }), fontSize = 10.sp, color = if(label == "90+") Color.Red else Color.Unspecified)
+                    Text(label + " days in shop  (" + inBucket.sumOf { it.qty } + " units)", fontSize = 12.sp)
+                    Text("\u20b9" + fmt(inBucket.sumOf { it.cost * it.qty }), fontSize = 12.sp, color = if(label == "90+") Color.Red else Color.Unspecified)
                 }
             }
         }}
@@ -6044,20 +6087,20 @@ fun PurchaseScreen(onDone: () -> Unit) {
             OutlinedButton(onClick = { brandFilter = "" }, modifier = Modifier.padding(end = 6.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = if(brandFilter.isBlank()) Color(0xFF2E7D32) else Color.Transparent)) {
-                Text("ALL " + stock.sumOf { it.qty }, fontSize = 9.sp, color = if(brandFilter.isBlank()) Color.White else Color.Black)
+                Text("ALL " + stock.sumOf { it.qty }, fontSize = 11.sp, color = if(brandFilter.isBlank()) Color.White else Color.Black)
             }
             brandTotals.forEach { (b, totals) ->
                 val on = brandFilter == b
                 OutlinedButton(onClick = { brandFilter = if(on) "" else b }, modifier = Modifier.padding(end = 6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
-                    Text(b + " " + totals.first, fontSize = 9.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
+                    Text(b + " " + totals.first, fontSize = 11.sp, maxLines = 1, color = if(on) Color.White else Color.Black)
                 }
             }
         }
         if(brandFilter.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("Variant matrix", fontSize = 9.sp, color = Color.Gray)
-            TextButton(onClick = { matrixMode = !matrixMode }) { Text(if(matrixMode) "SHOW LIST" else "SHOW MATRIX", fontSize = 9.sp) }
+            Text("Variant matrix", fontSize = 11.sp, color = Color.Gray)
+            TextButton(onClick = { matrixMode = !matrixMode }) { Text(if(matrixMode) "SHOW LIST" else "SHOW MATRIX", fontSize = 11.sp) }
         }
         if(brandFilter.isNotBlank() && matrixMode) {
             // rows are models, columns are variants, cells are units - the shape of a price list
@@ -6066,32 +6109,32 @@ fun PurchaseScreen(onDone: () -> Unit) {
             val models = inBrand.map { it.model.trim().uppercase() }.distinct().sorted()
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth()) {
-                    Text("MODEL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(130.dp))
-                    variants.forEach { v -> Text(v, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(54.dp)) }
-                    Text("TOTAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(50.dp))
+                    Text("MODEL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(130.dp))
+                    variants.forEach { v -> Text(v, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(54.dp)) }
+                    Text("TOTAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(50.dp))
                 }
                 Divider()
                 models.forEach { m ->
                     val rowItems = inBrand.filter { it.model.trim().uppercase() == m }
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                        Text(m, fontSize = 9.sp, modifier = Modifier.width(130.dp), maxLines = 1)
+                        Text(m, fontSize = 11.sp, modifier = Modifier.width(130.dp), maxLines = 1)
                         variants.forEach { v ->
                             val n = rowItems.filter { it.variant.ifBlank { "std" } == v }.sumOf { it.qty }
-                            Text(if(n == 0) "–" else n.toString(), fontSize = 9.sp,
+                            Text(if(n == 0) "–" else n.toString(), fontSize = 11.sp,
                                 color = if(n == 0) Color.Gray else if(n <= 1) Color.Red else Color(0xFF1A1A1A),
                                 modifier = Modifier.width(54.dp))
                         }
-                        Text(rowItems.sumOf { it.qty }.toString(), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
+                        Text(rowItems.sumOf { it.qty }.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
                     }
                     Divider(color = Color(0x14000000))
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                    Text("TOTAL", fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(130.dp))
+                    Text("TOTAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(130.dp))
                     variants.forEach { v ->
                         Text(inBrand.filter { it.variant.ifBlank { "std" } == v }.sumOf { it.qty }.toString(),
-                            fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(54.dp))
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(54.dp))
                     }
-                    Text(inBrand.sumOf { it.qty }.toString(), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
+                    Text(inBrand.sumOf { it.qty }.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
                 }
             }
         }
@@ -6105,7 +6148,7 @@ fun PurchaseScreen(onDone: () -> Unit) {
             .groupBy { (if(it.brand.isBlank()) "" else it.brand + " \u00b7 ") + it.model.trim().uppercase() +
                 (if(it.variant.isBlank()) "" else " \u00b7 " + it.variant.trim().uppercase()) }
             .toList().sortedBy { it.first.lowercase() }
-        if(stockQuery.isNotBlank()) Text(groups.size.toString() + " model(s) match", fontSize = 10.sp, color = Color.Gray)
+        if(stockQuery.isNotBlank()) Text(groups.size.toString() + " model(s) match", fontSize = 12.sp, color = Color.Gray)
         groups.forEach { pair ->
             val key = pair.first
             val items = pair.second
@@ -6122,23 +6165,23 @@ fun PurchaseScreen(onDone: () -> Unit) {
                         Text((if(first.brand.isBlank()) "" else first.brand + "  \u00b7  ") +
                              items.size.toString() + (if(items.size == 1) " entry" else " entries") +
                              "  \u00b7  cost \u20b9" + inr(first.cost) + "  \u00b7  value \u20b9" + inr(value),
-                            fontSize = 10.sp, color = Color.Gray, maxLines = 2)
+                            fontSize = 12.sp, color = Color.Gray, maxLines = 2)
                     }
                     Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(64.dp)) {
                         Text("Qty " + qty, color = if(qty <= 1) Color.Red else Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
-                        Text(if(open) "\u25b2" else "\u25bc show", fontSize = 9.sp, color = Color.Gray)
+                        Text(if(open) "\u25b2" else "\u25bc show", fontSize = 11.sp, color = Color.Gray)
                     }
                 }
                 if(open) {
                     items.sortedBy { it.addedOn }.forEach { e ->
                         Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                if(e.imeiLabel().isNotBlank()) Text(e.imeiLabel(), fontSize = 10.sp, maxLines = 3)
-                                Text("in since " + e.addedOn + (if(e.supplier.isBlank()) "" else "  \u00b7  " + e.supplier), fontSize = 9.sp, color = Color.Gray, maxLines = 1)
+                                if(e.imeiLabel().isNotBlank()) Text(e.imeiLabel(), fontSize = 12.sp, maxLines = 3)
+                                Text("in since " + e.addedOn + (if(e.supplier.isBlank()) "" else "  \u00b7  " + e.supplier), fontSize = 11.sp, color = Color.Gray, maxLines = 1)
                             }
-                            Text("\u00d7" + e.qty, fontSize = 10.sp)
+                            Text("\u00d7" + e.qty, fontSize = 12.sp)
                             TextButton(onClick = { adjustFor = e; adjustNote = "" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
-                                Text("ADJUST", fontSize = 9.sp)
+                                Text("ADJUST", fontSize = 11.sp)
                             }
                             IconButton(onClick = {
                                 scope.launch {
@@ -6163,11 +6206,11 @@ fun BarChart(data: List<Pair<String, Double>>, barColor: Color = Color(0xFF2E7D3
     Row(Modifier.fillMaxWidth().height(130.dp), verticalAlignment = Alignment.Bottom) {
         data.forEach { (label, value) ->
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if(value <= 0.0) "" else compactAmount(value), fontSize = 7.sp, maxLines = 1)
+                Text(if(value <= 0.0) "" else compactAmount(value), fontSize = 9.sp, maxLines = 1)
                 val h = if(max <= 0.0) 2.dp else (value / max * 90.0).coerceAtLeast(2.0).dp
                 Box(Modifier.width(18.dp).height(h).background(barColor))
                 Spacer(Modifier.height(2.dp))
-                Text(label, fontSize = 7.sp, maxLines = 1)
+                Text(label, fontSize = 9.sp, maxLines = 1)
             }
         }
     }
@@ -6312,7 +6355,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
         Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(16.dp)) {
             Text("Export", fontWeight = FontWeight.Bold)
             Divider(Modifier.padding(vertical = 5.dp))
-            Text("XLSX carries everything: bills, lines, ledger, stock, expenses, settings. CSV carries this month's bills.", fontSize = 10.sp)
+            Text("XLSX carries everything: bills, lines, ledger, stock, expenses, settings. CSV carries this month's bills.", fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             Button(onClick = {
                 pickerInFlight = true
@@ -6345,8 +6388,8 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
             Divider(Modifier.padding(vertical = 5.dp))
             brandRows.forEach { b ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
-                    Text(b.first + "  (" + b.third.toInt() + " units)", fontSize = 10.sp)
-                    Text("\u20b9" + fmt(b.second), fontSize = 10.sp)
+                    Text(b.first + "  (" + b.third.toInt() + " units)", fontSize = 12.sp)
+                    Text("\u20b9" + fmt(b.second), fontSize = 12.sp)
                 }
             }
             Divider(Modifier.padding(vertical = 4.dp))
@@ -6428,7 +6471,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
         onDismissRequest = { cancelTarget = null },
         title = { Text("Cancel this bill?") },
         text = { Column {
-            Text("The bill stops counting in reports, search and the ledger, and its goods go back into stock. The record is kept for the audit trail.", fontSize = 11.sp)
+            Text("The bill stops counting in reports, search and the ledger, and its goods go back into stock. The record is kept for the audit trail.", fontSize = 13.sp)
             OutlinedTextField(cancelReason, {cancelReason=it}, label={Text("Reason (optional)")}, modifier=Modifier.fillMaxWidth(),
                 keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
         } },
@@ -6446,7 +6489,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
             TextButton(onClick = { showQuotes = true }) { Text("QUOTES (${quotes.size})", fontWeight = if(showQuotes) FontWeight.Bold else FontWeight.Normal) }
         }
         if(query.trim().length >= 2) {
-            Text(if(hits.isEmpty()) "No bill matches" else "${hits.size} bill(s) match", fontSize = 10.sp)
+            Text(if(hits.isEmpty()) "No bill matches" else "${hits.size} bill(s) match", fontSize = 12.sp)
             LazyColumn {
                 items(hits) { hit ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -6455,18 +6498,18 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
                             Text("\u20b9${fmt(hit.rec.total)}", fontWeight = FontWeight.Bold)
                         }
                         Text(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(hit.rec.whenMs)) +
-                             (if(hit.rec.buyer.isBlank()) "" else "  \u00b7  " + hit.rec.buyer), fontSize = 10.sp)
-                        if(hit.serial.isNotBlank()) Text("IMEI: ${hit.serial}", fontSize = 10.sp, color = Color(0xFF2E7D32))
+                             (if(hit.rec.buyer.isBlank()) "" else "  \u00b7  " + hit.rec.buyer), fontSize = 12.sp)
+                        if(hit.serial.isNotBlank()) Text("IMEI: ${hit.serial}", fontSize = 12.sp, color = Color(0xFF2E7D32))
                         Row {
-                            TextButton(onClick = { openBill(hit.rec.whenMs) }) { Text("VIEW", fontSize = 10.sp) }
-                            TextButton(onClick = { shareBill(hit.rec.whenMs) }) { Text("SHARE", fontSize = 10.sp) }
+                            TextButton(onClick = { openBill(hit.rec.whenMs) }) { Text("VIEW", fontSize = 12.sp) }
+                            TextButton(onClick = { shareBill(hit.rec.whenMs) }) { Text("SHARE", fontSize = 12.sp) }
                         }
                     }
                     Divider()
                 }
             }
         } else if(showQuotes) {
-            Text(if(quotes.isEmpty()) "No quotations saved yet - use the Quote screen on Entry" else "${quotes.size} quotation(s)", fontSize = 10.sp)
+            Text(if(quotes.isEmpty()) "No quotations saved yet - use the Quote screen on Entry" else "${quotes.size} quotation(s)", fontSize = 12.sp)
             LazyColumn {
                 items(quotes) { rec ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -6475,17 +6518,17 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
                             Text("\u20b9${fmt(rec.total)}", fontWeight = FontWeight.Bold)
                         }
                         Text(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(rec.whenMs)) +
-                             (if(rec.buyer.isBlank()) "" else "  \u00b7  " + rec.buyer), fontSize = 10.sp)
+                             (if(rec.buyer.isBlank()) "" else "  \u00b7  " + rec.buyer), fontSize = 12.sp)
                         Row {
-                            TextButton(onClick = { convertQuote(rec.whenMs) }) { Text("CONVERT TO INVOICE", fontSize = 10.sp, color = Color(0xFF2E7D32)) }
-                            TextButton(onClick = { openBill(rec.whenMs) }) { Text("VIEW", fontSize = 10.sp) }
+                            TextButton(onClick = { convertQuote(rec.whenMs) }) { Text("CONVERT TO INVOICE", fontSize = 12.sp, color = Color(0xFF2E7D32)) }
+                            TextButton(onClick = { openBill(rec.whenMs) }) { Text("VIEW", fontSize = 12.sp) }
                         }
                     }
                     Divider()
                 }
             }
         } else {
-            Text("${bills.size} bill(s) - PDFs are built when you view or share", fontSize = 10.sp)
+            Text("${bills.size} bill(s) - PDFs are built when you view or share", fontSize = 12.sp)
             LazyColumn {
                 items(bills) { rec ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -6494,11 +6537,11 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
                             Text("\u20b9${fmt(rec.total)}", fontWeight = FontWeight.Bold)
                         }
                         Text(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(rec.whenMs)) +
-                             (if(rec.buyer.isBlank()) "" else "  \u00b7  " + rec.buyer), fontSize = 10.sp)
+                             (if(rec.buyer.isBlank()) "" else "  \u00b7  " + rec.buyer), fontSize = 12.sp)
                         Row {
-                            TextButton(onClick = { openBill(rec.whenMs) }) { Text("VIEW", fontSize = 10.sp) }
-                            TextButton(onClick = { shareBill(rec.whenMs) }) { Text("SHARE", fontSize = 10.sp) }
-                            TextButton(onClick = { cancelTarget = rec.whenMs }) { Text("CANCEL", fontSize = 10.sp, color = Color.Red) }
+                            TextButton(onClick = { openBill(rec.whenMs) }) { Text("VIEW", fontSize = 12.sp) }
+                            TextButton(onClick = { shareBill(rec.whenMs) }) { Text("SHARE", fontSize = 12.sp) }
+                            TextButton(onClick = { cancelTarget = rec.whenMs }) { Text("CANCEL", fontSize = 12.sp, color = Color.Red) }
                         }
                     }
                     Divider()
@@ -6512,7 +6555,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
                 reload++
                 Toast.makeText(ctx, if(n == 0) "Nothing stored to clear" else "Removed $n stored PDF(s)", Toast.LENGTH_LONG).show()
             }
-        }) { Text("Free space - remove stored PDFs", fontSize = 10.sp) }
+        }) { Text("Free space - remove stored PDFs", fontSize = 12.sp) }
     }
 }
 
@@ -6603,18 +6646,36 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
     }
     var sName by remember{mutableStateOf(prefs.getString("sName","")?:"")}; var sState by remember{mutableStateOf(prefs.getString("sState","21")?:"21")}; var sPrefix by remember{mutableStateOf(prefs.getString("sPrefix","INV")?:"INV")}; var sAddr1 by remember{mutableStateOf(prefs.getString("sAddr1","")?:(prefs.getString("sAddr","")?:"").lineSequence().firstOrNull()?.trim()?:"")}; var sAddr2 by remember{mutableStateOf(prefs.getString("sAddr2","")?:(prefs.getString("sAddr","")?:"").lineSequence().drop(1).joinToString(" ").trim())}; var sPhone by remember{mutableStateOf(prefs.getString("sPhone","")?:"")}; var sEmail by remember{mutableStateOf(prefs.getString("sEmail","")?:"")}; var sLandmark by remember{mutableStateOf(prefs.getString("sLandmark","")?:"")}; var sPincode by remember{mutableStateOf(prefs.getString("sPincode","")?:"")}; var sUpi by remember{mutableStateOf(prefs.getString("sUpi","")?:"")}; var sGst by remember{mutableStateOf(prefs.getString("sGst","")?:"")}; var sBank by remember{mutableStateOf(prefs.getString("sBank","")?:"")}; var sIfsc by remember{mutableStateOf(prefs.getString("sIfsc","")?:"")}; var sJuris by remember{mutableStateOf(prefs.getString("sJuris","")?:"")}; var defTax by remember{mutableStateOf(prefs.getString("defTax","18")?:"18")}; var pendingPerson by remember { mutableStateOf<Person?>(null) }; var editPerson by remember { mutableStateOf<Person?>(null) }; var editName by remember { mutableStateOf("") }; var editRole by remember { mutableStateOf("") }; var editPhone by remember { mutableStateOf("") }; var editBranch by remember { mutableStateOf<Branch?>(null) }; var editCode by remember { mutableStateOf("") }; var editBName by remember { mutableStateOf("") }; var editSeries by remember { mutableStateOf("") }; var editGstin by remember { mutableStateOf("") }; var editNext by remember { mutableStateOf("1") }; var rolePin by remember { mutableStateOf("") }; var newPerson by remember{mutableStateOf("")}; var newRole by remember{mutableStateOf("MANAGER")}; var newPin by remember{mutableStateOf("")}; Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())){        Text("SETTINGS", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         var settingsTab by rememberSaveable { mutableStateOf(startTab) }
+        var textSizeKey by remember { mutableStateOf(0) }
         var backupUnlocked by remember { mutableStateOf(false) }
         var backupPin by remember { mutableStateOf("") }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween) {
             listOf("business" to "Business", "team" to "Team", "security" to "Security", "backup" to "Backup").forEach { (id, label) ->
                 Button(onClick = { settingsTab = id }, modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = if(settingsTab == id) Color(0xFF2E7D32) else Color.LightGray)) {
-                    Text(label, fontSize = 9.sp, color = if(settingsTab == id) Color.White else Color.Black, maxLines = 1)
+                    Text(label, fontSize = 11.sp, color = if(settingsTab == id) Color.White else Color.Black, maxLines = 1)
                 }
             }
         }
 if(settingsTab == "business") {
-OutlinedTextField(sName,{sName=it},label={Text("Firm Name")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sState,{sState=it},label={Text("My State Code (GST, e.g. 21)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sPrefix,{sPrefix=it},label={Text("Invoice Prefix")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sAddr1,{sAddr1=it},label={Text("Address Line 1")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sAddr2,{sAddr2=it},label={Text("Address Line 2")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sPhone,{sPhone=it},label={Text("Phone")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sEmail,{sEmail=it},label={Text("Email")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sLandmark,{sLandmark=it},label={Text("Landmark")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sPincode,{sPincode=it},label={Text("Pincode")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sUpi,{sUpi=it},label={Text("UPI ID (for the payment QR)")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sGst,{sGst=it},label={Text("GSTIN")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sBank,{sBank=it},label={Text("Bank Name & Acc")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sIfsc,{sIfsc=it},label={Text("IFSC")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sJuris,{sJuris=it},label={Text("Jurisdiction")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(defTax,{defTax=it},label={Text("Default Tax %")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Text("PenKhata "+APP_VERSION, fontSize=10.sp, color=Color.Gray, modifier=Modifier.padding(top=8.dp)); val dbBills by produceState(initialValue = -1, ctx) { value = withContext(Dispatchers.IO) { countRows(ctx, "bills") } }; val dbStock by produceState(initialValue = -1, ctx) { value = withContext(Dispatchers.IO) { countRows(ctx, "stock") } }; Text("Database: " + (if(dbBills < 0) "reading..." else "$dbBills bills, $dbStock stock lines"), fontSize=10.sp, color=Color.Gray); Button(onClick={prefs.edit().putString("sName",sName).putString("sState",sState).putString("sPrefix",sPrefix).putString("sAddr1",sAddr1).putString("sAddr2",sAddr2).putString("sPhone",sPhone).putString("sEmail",sEmail).putString("sLandmark",sLandmark).putString("sPincode",sPincode).putString("sUpi",sUpi).putString("sGst",sGst).putString("sBank",sBank).putString("sIfsc",sIfsc).putString("sJuris",sJuris).putString("defTax",defTax).apply(); Toast.makeText(ctx,"Saved",Toast.LENGTH_SHORT).show()},modifier=Modifier.fillMaxWidth()){Text("SAVE")}; 
+// the reader decides the size, not the screen
+Card(Modifier.fillMaxWidth().padding(bottom = 6.dp)) { Column(Modifier.padding(10.dp)) {
+    Text("Text size", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    Text("Everything in the app grows. Choose what you can read without leaning in.",
+        fontSize = 10.sp, color = Color.Gray)
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        listOf("normal" to "Normal", "large" to "Large", "xlarge" to "Extra large").forEach { (id, label) ->
+            val on = (prefs.getString("textSize", "normal") ?: "normal") == id
+            Button(onClick = { TextSize.set(prefs, id); textSizeKey++ },
+                modifier = Modifier.weight(1f).padding(horizontal = 2.dp).height(48.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = if(on) Color(0xFF2E7D32) else Color(0xFFE0E6E0))) {
+                Text(label, fontSize = 11.sp, color = if(on) Color.White else Color.Black, maxLines = 1)
+            }
+        }
+    }
+}}
+OutlinedTextField(sName,{sName=it},label={Text("Firm Name")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sState,{sState=it},label={Text("My State Code (GST, e.g. 21)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sPrefix,{sPrefix=it},label={Text("Invoice Prefix")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sAddr1,{sAddr1=it},label={Text("Address Line 1")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sAddr2,{sAddr2=it},label={Text("Address Line 2")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sPhone,{sPhone=it},label={Text("Phone")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sEmail,{sEmail=it},label={Text("Email")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sLandmark,{sLandmark=it},label={Text("Landmark")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sPincode,{sPincode=it},label={Text("Pincode")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sUpi,{sUpi=it},label={Text("UPI ID (for the payment QR)")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sGst,{sGst=it},label={Text("GSTIN")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sBank,{sBank=it},label={Text("Bank Name & Acc")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sIfsc,{sIfsc=it},label={Text("IFSC")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(sJuris,{sJuris=it},label={Text("Jurisdiction")},modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); OutlinedTextField(defTax,{defTax=it},label={Text("Default Tax %")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Text("PenKhata "+APP_VERSION, fontSize=12.sp, color=Color.Gray, modifier=Modifier.padding(top=8.dp)); val dbBills by produceState(initialValue = -1, ctx) { value = withContext(Dispatchers.IO) { countRows(ctx, "bills") } }; val dbStock by produceState(initialValue = -1, ctx) { value = withContext(Dispatchers.IO) { countRows(ctx, "stock") } }; Text("Database: " + (if(dbBills < 0) "reading..." else "$dbBills bills, $dbStock stock lines"), fontSize=12.sp, color=Color.Gray); Button(onClick={prefs.edit().putString("sName",sName).putString("sState",sState).putString("sPrefix",sPrefix).putString("sAddr1",sAddr1).putString("sAddr2",sAddr2).putString("sPhone",sPhone).putString("sEmail",sEmail).putString("sLandmark",sLandmark).putString("sPincode",sPincode).putString("sUpi",sUpi).putString("sGst",sGst).putString("sBank",sBank).putString("sIfsc",sIfsc).putString("sJuris",sJuris).putString("defTax",defTax).apply(); Toast.makeText(ctx,"Saved",Toast.LENGTH_SHORT).show()},modifier=Modifier.fillMaxWidth()){Text("SAVE")}; 
 }
 if(settingsTab == "team") {
 Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
@@ -6622,22 +6683,22 @@ Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
                 val people by produceState(initialValue = emptyList<Person>(), ctx) { value = withContext(Dispatchers.IO) { loadPeople(ctx) } }
                 Text("Outlet & Team", fontWeight=FontWeight.Bold)
                 Divider(Modifier.padding(vertical=5.dp))
-                Text("Acting as: " + activePerson(prefs) + " (" + activeRole(prefs) + ")", fontSize=11.sp, fontWeight=FontWeight.Bold)
+                Text("Acting as: " + activePerson(prefs) + " (" + activeRole(prefs) + ")", fontSize=13.sp, fontWeight=FontWeight.Bold)
                 if(!isMultiOutlet(prefs)) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Single outlet", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text("Invoices are numbered " + (prefs.getString("sPrefix", "INV") ?: "INV") + "/" + fyLabel() + "/00001, with no branch code.", fontSize = 9.sp, color = Color.Gray)
+                            Text("Single outlet", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Invoices are numbered " + (prefs.getString("sPrefix", "INV") ?: "INV") + "/" + fyLabel() + "/00001, with no branch code.", fontSize = 11.sp, color = Color.Gray)
                         }
-                        TextButton(onClick = { prefs.edit().putBoolean("multiOutlet", true).apply(); onDataChanged() }) { Text("MORE THAN ONE", fontSize = 9.sp) }
+                        TextButton(onClick = { prefs.edit().putBoolean("multiOutlet", true).apply(); onDataChanged() }) { Text("MORE THAN ONE", fontSize = 11.sp) }
                     }
                 }
                 if(isMultiOutlet(prefs)) branches.forEach { b ->
                     Row(Modifier.fillMaxWidth().clickable { prefs.edit().putString("activeBranch", b.code).apply(); onDataChanged() }.padding(vertical=3.dp), verticalAlignment=Alignment.CenterVertically){
-                        Text(if(b.code == activeBranchCode(prefs)) "\u2714 " else "   ", fontSize=11.sp)
-                        Text(b.code + " \u00b7 " + b.name, fontSize=11.sp, modifier=Modifier.weight(1f), maxLines=1)
-                        Text(b.series + " \u00b7 next " + String.format("%05d", b.nextSerial), fontSize=9.sp, color=Color.Gray)
-                        Text("  \u270e", fontSize=13.sp, modifier=Modifier.clickable {
+                        Text(if(b.code == activeBranchCode(prefs)) "\u2714 " else "   ", fontSize=13.sp)
+                        Text(b.code + " \u00b7 " + b.name, fontSize=13.sp, modifier=Modifier.weight(1f), maxLines=1)
+                        Text(b.series + " \u00b7 next " + String.format("%05d", b.nextSerial), fontSize=11.sp, color=Color.Gray)
+                        Text("  \u270e", fontSize=15.sp, modifier=Modifier.clickable {
                             editBranch = b; editCode = b.code; editBName = b.name; editSeries = b.series; editGstin = b.gstin; editNext = b.nextSerial.toString()
                         })
                     }
@@ -6647,10 +6708,10 @@ Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
                     Row(Modifier.fillMaxWidth().clickable {
                         prefs.edit().putString("activePerson", person.name).putString("activeRole", person.role).apply(); onDataChanged()
                     }.padding(vertical=3.dp), verticalAlignment=Alignment.CenterVertically){
-                        Text(if(person.name == activePerson(prefs)) "\u2714 " else "   ", fontSize=11.sp)
-                        Text(person.name, fontSize=11.sp, modifier=Modifier.weight(1f), maxLines=1)
-                        Text(person.role, fontSize=9.sp, color=if(person.role=="OWNER") Color(0xFF2E7D32) else Color.Gray)
-                        Text("  \u270e", fontSize=13.sp, modifier=Modifier.clickable {
+                        Text(if(person.name == activePerson(prefs)) "\u2714 " else "   ", fontSize=13.sp)
+                        Text(person.name, fontSize=13.sp, modifier=Modifier.weight(1f), maxLines=1)
+                        Text(person.role, fontSize=11.sp, color=if(person.role=="OWNER") Color(0xFF2E7D32) else Color.Gray)
+                        Text("  \u270e", fontSize=15.sp, modifier=Modifier.clickable {
                             editPerson = person; editName = person.name; editRole = person.role; editPhone = person.phone
                         })
                     }
@@ -6670,7 +6731,7 @@ Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
                         }
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("ADD PERSON") }
-                Text("OWNER: everything. MANAGER: billing, stock and this outlet's reports. STOCK: stock, purchases and audit. REP: billing and stock. Everyone can see stock in hand; only the OWNER can cancel a bill.", fontSize=9.sp, color=Color.Gray)
+                Text("OWNER: everything. MANAGER: billing, stock and this outlet's reports. STOCK: stock, purchases and audit. REP: billing and stock. Everyone can see stock in hand; only the OWNER can cancel a bill.", fontSize=11.sp, color=Color.Gray)
             }}
             
 }
@@ -6678,27 +6739,27 @@ if(settingsTab == "security") {
 val crashText by produceState(initialValue = "", ctx) { value = withContext(Dispatchers.IO) { readCrashLog(ctx) } }
             if(crashText.isNotBlank()) Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
                 Text("Last error", fontWeight=FontWeight.Bold, color=Color.Red)
-                Text(crashText.take(1200), fontSize=9.sp, color=Color.DarkGray)
+                Text(crashText.take(1200), fontSize=11.sp, color=Color.DarkGray)
                 Row {
-                    TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { clearCrashLog(ctx) }; onDataChanged() } }) { Text("CLEAR", fontSize=10.sp) }
+                    TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { clearCrashLog(ctx) }; onDataChanged() } }) { Text("CLEAR", fontSize=12.sp) }
                 }
             }}
-            Text("Lock after", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-            Text("How long the app stays open before it asks for the PIN again.", fontSize = 9.sp, color = Color.Gray)
+            Text("Lock after", fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("How long the app stays open before it asks for the PIN again.", fontSize = 11.sp, color = Color.Gray)
             val lockNow = prefInt(prefs, "lockMinutes", 5)
             Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 listOf(-1 to "Never", 0 to "Now").forEach { pair ->
                     OutlinedButton(onClick = { prefs.edit().putInt("lockMinutes", pair.first).apply(); onDataChanged() },
                         modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(lockNow == pair.first) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text(pair.second, fontSize = 9.sp, maxLines = 1, color = if(lockNow == pair.first) Color.White else Color.Black)
+                        Text(pair.second, fontSize = 11.sp, maxLines = 1, color = if(lockNow == pair.first) Color.White else Color.Black)
                     }
                 }
                 listOf(5, 10).forEach { v ->
                     OutlinedButton(onClick = { prefs.edit().putInt("lockMinutes", v).apply(); onDataChanged() },
                         modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(lockNow == v) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text(v.toString() + "m", fontSize = 9.sp, maxLines = 1, color = if(lockNow == v) Color.White else Color.Black)
+                        Text(v.toString() + "m", fontSize = 11.sp, maxLines = 1, color = if(lockNow == v) Color.White else Color.Black)
                     }
                 }
             }
@@ -6707,14 +6768,14 @@ val crashText by produceState(initialValue = "", ctx) { value = withContext(Disp
                     OutlinedButton(onClick = { prefs.edit().putInt("lockMinutes", v).apply(); onDataChanged() },
                         modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = if(lockNow == v) Color(0xFF2E7D32) else Color.Transparent)) {
-                        Text(v.toString() + " min", fontSize = 9.sp, maxLines = 1, color = if(lockNow == v) Color.White else Color.Black)
+                        Text(v.toString() + " min", fontSize = 11.sp, maxLines = 1, color = if(lockNow == v) Color.White else Color.Black)
                     }
                 }
             }
             Text(if(lockNow < 0) "The app will not lock itself. The PIN then protects only a cold start."
                  else if(lockNow == 0) "Locks as soon as you leave the app."
                  else "Locks after " + lockNow + " minutes away, or idle on the counter.",
-                fontSize = 9.sp, color = if(lockNow < 0) Color(0xFFB26A00) else Color(0xFF2E7D32))
+                fontSize = 11.sp, color = if(lockNow < 0) Color(0xFFB26A00) else Color(0xFF2E7D32))
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(newPin,{newPin=it},label={Text(if(hasPinSet) "New PIN - blank then SAVE PIN removes the lock" else "Set Login PIN (optional)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword, imeAction=ImeAction.Next),modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); 
             Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -6735,7 +6796,7 @@ if(settingsTab == "backup") {
             if(hasPin(prefs) && !backupUnlocked) {
                 Card(Modifier.padding(vertical = 8.dp)) { Column(Modifier.padding(16.dp)) {
                     Text("Locked", fontWeight = FontWeight.Bold)
-                    Text("Backup, restore and reset can destroy data, so they sit behind the owner PIN.", fontSize = 10.sp, color = Color.Gray)
+                    Text("Backup, restore and reset can destroy data, so they sit behind the owner PIN.", fontSize = 12.sp, color = Color.Gray)
                     OutlinedTextField(backupPin, {backupPin=it}, label={Text("Owner PIN")}, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword), modifier=Modifier.fillMaxWidth())
                     Button(onClick = {
@@ -6744,14 +6805,14 @@ if(settingsTab == "backup") {
                     }, modifier = Modifier.fillMaxWidth()) { Text("UNLOCK") }
                 }}
             } else {
-Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Backup & Restore", fontWeight=FontWeight.Bold); Text("One file with your data, a readable XLSX copy and any stored PDFs. Add a password to encrypt it - there is no recovery if you forget it. The app PIN is never included.", fontSize=10.sp); OutlinedTextField(backupPw, {backupPw=it}, label={Text("Password (optional)")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.height(8.dp)); Button(onClick={
+Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Backup & Restore", fontWeight=FontWeight.Bold); Text("One file with your data, a readable XLSX copy and any stored PDFs. Add a password to encrypt it - there is no recovery if you forget it. The app PIN is never included.", fontSize=12.sp); OutlinedTextField(backupPw, {backupPw=it}, label={Text("Password (optional)")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.height(8.dp)); Button(onClick={
                 val name = "penkhata-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.ENGLISH).format(Date())
                 pickerInFlight = true
                 if(backupPw.isBlank())
                     launchPicker(ctx, createDocIntent("application/zip", "$name.zip"), MainActivity.RC_BACKUP) { uri -> writeBackup(uri, false) }
                 else
                     launchPicker(ctx, createDocIntent("application/octet-stream", "$name.pkh"), MainActivity.RC_BACKUP_ENC) { uri -> writeBackup(uri, true) }
-            }, modifier=Modifier.fillMaxWidth()){ Text("BACKUP DATA") }; Spacer(Modifier.height(6.dp)); Button(onClick={ pickerInFlight = true; launchPicker(ctx, openDocIntent("application/json","application/zip","text/plain","application/octet-stream"), MainActivity.RC_RESTORE) { uri -> doRestore(uri) } }, modifier=Modifier.fillMaxWidth()){ Text("RESTORE DATA") } }}; Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Reset", fontWeight=FontWeight.Bold); Text("Master reset clears bills, PDFs, customers, stock, ledger and expenses but keeps every setting on this screen. Total reset clears those as well and starts the app empty.", fontSize=10.sp); Spacer(Modifier.height(8.dp)); Button(onClick={ confirmMaster = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFEF6C00))){ Text("MASTER RESET (KEEP SETTINGS)") }; Spacer(Modifier.height(6.dp)); Button(onClick={ confirmAll = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFC62828))){ Text("TOTAL RESET (EVERYTHING)") } }};
+            }, modifier=Modifier.fillMaxWidth()){ Text("BACKUP DATA") }; Spacer(Modifier.height(6.dp)); Button(onClick={ pickerInFlight = true; launchPicker(ctx, openDocIntent("application/json","application/zip","text/plain","application/octet-stream"), MainActivity.RC_RESTORE) { uri -> doRestore(uri) } }, modifier=Modifier.fillMaxWidth()){ Text("RESTORE DATA") } }}; Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Reset", fontWeight=FontWeight.Bold); Text("Master reset clears bills, PDFs, customers, stock, ledger and expenses but keeps every setting on this screen. Total reset clears those as well and starts the app empty.", fontSize=12.sp); Spacer(Modifier.height(8.dp)); Button(onClick={ confirmMaster = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFEF6C00))){ Text("MASTER RESET (KEEP SETTINGS)") }; Spacer(Modifier.height(6.dp)); Button(onClick={ confirmAll = true }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFC62828))){ Text("TOTAL RESET (EVERYTHING)") } }};
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = {
@@ -6777,25 +6838,25 @@ Card(Modifier.padding(vertical=10.dp)){Column(Modifier.padding(10.dp)){ Text("Ba
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text("MERGE FROM ANOTHER PHONE") }
             Text("Adds what this phone does not have and changes nothing it does. Customers by phone number, units by IMEI, bills by invoice number.",
-                fontSize = 8.sp, color = Color.Gray)
+                fontSize = 10.sp, color = Color.Gray)
 Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
     val autos = autoBackupFiles(ctx)
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text("Auto backups (" + autos.size + ")", fontWeight = FontWeight.Bold)
-        TextButton(onClick = { autoReload++ }) { Text("REFRESH", fontSize = 9.sp) }
+        TextButton(onClick = { autoReload++ }) { Text("REFRESH", fontSize = 11.sp) }
     }
     Text("Saved automatically when you leave the app. The newest three are kept.",
-        fontSize = 9.sp, color = Color.Gray)
-    if(autos.isEmpty()) Text("None yet.", fontSize = 10.sp, color = Color.Gray)
+        fontSize = 11.sp, color = Color.Gray)
+    if(autos.isEmpty()) Text("None yet.", fontSize = 12.sp, color = Color.Gray)
     autos.forEach { f ->
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(f.name, fontSize = 10.sp, maxLines = 1)
+                Text(f.name, fontSize = 12.sp, maxLines = 1)
                 Text(fileSizeLabel(f.length()) + "  \u00b7  " +
                      SimpleDateFormat("dd-MMM  h:mm a", Locale.ENGLISH).format(Date(f.lastModified())),
-                    fontSize = 9.sp, color = Color.Gray)
+                    fontSize = 11.sp, color = Color.Gray)
             }
-            TextButton(onClick = { restoreAuto = f }) { Text("RESTORE", fontSize = 9.sp) }
+            TextButton(onClick = { restoreAuto = f }) { Text("RESTORE", fontSize = 11.sp) }
         }
         Divider(color = Color(0x18000000))
     }
@@ -6805,12 +6866,12 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
         onDismissRequest = { restoreAuto = null },
         title = { Text("Restore this backup?") },
         text = { Column {
-            Text(restoreAuto!!.name, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            Text(restoreAuto!!.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Text(fileSizeLabel(restoreAuto!!.length()) + "  \u00b7  " +
-                 SimpleDateFormat("dd-MMM-yyyy h:mm a", Locale.ENGLISH).format(Date(restoreAuto!!.lastModified())), fontSize = 10.sp, color = Color.Gray)
+                 SimpleDateFormat("dd-MMM-yyyy h:mm a", Locale.ENGLISH).format(Date(restoreAuto!!.lastModified())), fontSize = 12.sp, color = Color.Gray)
             Spacer(Modifier.height(6.dp))
             Text("Everything in the app is replaced by what this file holds. Your current data is saved as an auto backup first.",
-                fontSize = 10.sp)
+                fontSize = 12.sp)
         } },
         confirmButton = { TextButton(onClick = {
             val f = restoreAuto; restoreAuto = null
@@ -6829,7 +6890,7 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
                 Spacer(Modifier.width(4.dp))
                 OutlinedTextField(editPhone, {editPhone=it}, label={Text("Phone")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             }
-            Text("Role must be OWNER, MANAGER or REP.", fontSize=9.sp, color=Color.Gray)
+            Text("Role must be OWNER, MANAGER or REP.", fontSize=11.sp, color=Color.Gray)
         } },
         confirmButton = { TextButton(onClick = {
             val p0 = editPerson
@@ -6879,7 +6940,7 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
             val previewSeries = editSeries.trim()
             val previewNo = String.format("%05d", editNext.toIntOrNull() ?: 1)
             Text("Next bill: " + (if(previewSeries.isBlank()) previewCode + "/" + fyLabel() + "/" + previewNo else previewCode + "/" + previewSeries + "/" + previewNo),
-                fontSize=9.sp, color=Color(0xFF2E7D32))
+                fontSize=11.sp, color=Color(0xFF2E7D32))
         } },
         confirmButton = { TextButton(onClick = {
             val b0 = editBranch
@@ -6897,7 +6958,7 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
         onDismissRequest = { pendingPerson = null },
         title = { Text("Switch to " + (pendingPerson?.name ?: "") + "?") },
         text = { Column {
-            Text("Enter the app PIN to act as " + (pendingPerson?.role ?: "") + ".", fontSize = 11.sp)
+            Text("Enter the app PIN to act as " + (pendingPerson?.role ?: "") + ".", fontSize = 13.sp)
             OutlinedTextField(rolePin, {rolePin=it}, label={Text("PIN")}, visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword, imeAction=ImeAction.Done),
                 keyboardActions=KeyboardActions(onDone={ }),
@@ -6919,7 +6980,7 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
         title = { Text("Backup password") },
         text = {
             Column {
-                Text("This backup is encrypted. Enter the password you set when making it.", fontSize = 11.sp)
+                Text("This backup is encrypted. Enter the password you set when making it.", fontSize = 13.sp)
                 OutlinedTextField(restorePw, {restorePw=it}, label={Text("Password")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             }
         },
