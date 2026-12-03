@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.51 · stage 1"
+const val APP_VERSION = "9.52 · integrity"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -7568,15 +7568,33 @@ fun dumpTable(ctx: Context, table: String, cols: List<String>): org.json.JSONArr
     return arr
 }
 
+// Tables a restore could not write. Collected so the owner is told, instead of finding an empty
+// screen later and wondering why.
+val restoreProblems = mutableListOf<String>()
+
+// The columns this build actually has. A backup written by a newer build can name columns that do
+// not exist here; without this check every insert fails and the whole table vanishes in silence.
+fun tableColumns(ctx: Context, table: String): Set<String> = try {
+    db(ctx).readableDatabase.rawQuery("PRAGMA table_info(" + table + ")", null).use { c ->
+        val out = mutableSetOf<String>()
+        while(c.moveToNext()) out.add(c.getString(1) ?: "")
+        out
+    }
+} catch(e: Exception) { emptySet() }
+
 fun restoreTable(ctx: Context, table: String, cols: List<String>, arr: org.json.JSONArray): Int {
     var n = 0
+    var firstError = ""
     try {
+        val known = tableColumns(ctx, table)
+        val use = if(known.isEmpty()) cols else cols.filter { it in known }
+        if(use.isEmpty()) { restoreProblems.add(table + ": no matching columns"); return 0 }
         val w = db(ctx).writableDatabase
         w.delete(table, null, null)
         for(i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val cv = android.content.ContentValues()
-            for(col in cols) {
+            for(col in use) {
                 if(!o.has(col)) continue
                 when(val v = o.opt(col)) {
                     null, org.json.JSONObject.NULL -> { }
@@ -7585,10 +7603,16 @@ fun restoreTable(ctx: Context, table: String, cols: List<String>, arr: org.json.
                     else -> cv.put(col, v.toString())
                 }
             }
-            try { w.insertWithOnConflict(table, null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); n++ }
-            catch(e: Exception) { }
+            try {
+                val row = w.insertWithOnConflict(table, null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+                if(row >= 0) n++ else if(firstError.isEmpty()) firstError = "the database refused the row"
+            } catch(e: Exception) { if(firstError.isEmpty()) firstError = e.message ?: e.javaClass.simpleName }
         }
-    } catch(e: Exception) { }
+    } catch(e: Exception) { if(firstError.isEmpty()) firstError = e.message ?: e.javaClass.simpleName }
+    if(n < arr.length()) {
+        restoreProblems.add(table + ": " + (arr.length() - n) + " of " + arr.length() + " rows not written" +
+            (if(firstError.isEmpty()) "" else " - " + firstError))
+    }
     return n
 }
 
@@ -8824,6 +8848,26 @@ fun billJson(ctx: Context, ms: Long): JSONObject? {
     } catch(e: Exception) { null }
 }
 
+// A bill is a record, not a formula. A reprint must show the amounts that were charged, so the
+// stored totals win over today's arithmetic - an older build, an imported file or a demo can all
+// disagree with the current rules, and the customer must still see what he actually paid.
+// The presentation lines are then derived from the stored figures so the page always adds up.
+fun reconcileToStored(calc: BillCalc, total: Double, taxable: Double, cgst: Double, sgst: Double,
+                      igst: Double, tax: Double, paid: Double, balance: Double): BillCalc {
+    if(total <= 0.004) return calc                       // nothing stored: keep the computed figures
+    val tx = if(taxable > 0.004) taxable else calc.taxable
+    val c = cgst.coerceAtLeast(0.0); val s2 = sgst.coerceAtLeast(0.0); val ig = igst.coerceAtLeast(0.0)
+    val t = if(tax > 0.004) tax else c + s2 + ig
+    val gross = calc.gross                                // the sum of the line rates: unambiguous
+    val disc = (gross - tx).coerceAtLeast(0.0)
+    return calc.copy(
+        gross = gross, itemDiscount = disc, billDiscount = 0.0,
+        taxable = tx, cgst = c, sgst = s2, igst = ig, totalTax = t,
+        roundOff = total - (tx + t), grand = total,
+        paid = paid, balance = balance,
+        interState = ig > 0.004)                          // the tax head that was actually charged
+}
+
 fun renderBill(ctx: Context, ms: Long): File? {
     val o = billJson(ctx, ms) ?: return null
     val lines = mutableListOf<InvItem>()
@@ -8839,9 +8883,11 @@ fun renderBill(ctx: Context, ms: Long): File? {
     if(lines.isEmpty() && o.optDouble("total", 0.0) > 0.004) return null
     val sel = o.optJSONObject("seller")
     val sellerState = sel?.optString("state") ?: ""
-    val calc = computeBill(lines, o.optDouble("bd", 0.0), o.optDouble("exch", 0.0),
+    val calc = reconcileToStored(computeBill(lines, o.optDouble("bd", 0.0), o.optDouble("exch", 0.0),
         o.optDouble("cash", 0.0), o.optDouble("upi", 0.0), o.optDouble("card", 0.0), sellerState, o.optString("bstate"),
-        discountDivisor(ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)))
+        discountDivisor(ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE))),
+        o.optDouble("total", 0.0), o.optDouble("taxable", 0.0), o.optDouble("cgst", 0.0), o.optDouble("sgst", 0.0),
+        o.optDouble("igst", 0.0), o.optDouble("tax", 0.0), o.optDouble("paid", 0.0), o.optDouble("balance", 0.0))
     return try {
         createPdf(ctx, o.optBoolean("quote", false), o.optString("inv"), o.optString("date"),
             o.optString("payMode"), o.optString("delNote"),
@@ -9047,7 +9093,7 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             safeExec(db, """CREATE TABLE IF NOT EXISTS grn(id INTEGER PRIMARY KEY AUTOINCREMENT, no TEXT, distributor TEXT,
                 brand TEXT, date TEXT, docType TEXT, paperTotal REAL DEFAULT 0, taxable REAL DEFAULT 0, gst REAL DEFAULT 0,
                 total REAL DEFAULT 0, creditDays INTEGER DEFAULT 30, status TEXT DEFAULT 'PENDING', branch TEXT,
-                createdAt INTEGER DEFAULT 0)""")
+                createdAt INTEGER DEFAULT 0, reversal TEXT DEFAULT '', reversedAt INTEGER DEFAULT 0)""")
             safeExec(db, "CREATE UNIQUE INDEX IF NOT EXISTS idx_grn_no ON grn(distributor, brand, no)")
             safeExec(db, """CREATE TABLE IF NOT EXISTS grn_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, grnId INTEGER,
                 sku TEXT, model TEXT, variant TEXT, category TEXT, hsn TEXT, gstRate REAL DEFAULT 18,
@@ -9075,7 +9121,9 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_units_grn ON units(grnId)")
             safeExec(db, """CREATE TABLE IF NOT EXISTS skus(sku TEXT PRIMARY KEY, brand TEXT, category TEXT, model TEXT,
                 variant TEXT, hsn TEXT, gstRate REAL DEFAULT 18, mrp REAL DEFAULT 0, identType TEXT DEFAULT 'SERIAL',
-                modelId INTEGER DEFAULT 0)""")
+                modelId INTEGER DEFAULT 0, modelCode TEXT DEFAULT '',
+                dp REAL DEFAULT 0, mop REAL DEFAULT 0, cashPrice REAL DEFAULT 0, cardPrice REAL DEFAULT 0,
+                financePrice REAL DEFAULT 0)""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
                 PRIMARY KEY(distributor, brand))""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
@@ -9689,6 +9737,7 @@ fun insertBillRow(w: android.database.sqlite.SQLiteDatabase, o: JSONObject, ms: 
 fun restoreJson(ctx: Context, text: String): String {
     val root = try { JSONObject(text) } catch(e: Exception) { return "That file is not a PenKhata backup" }
     if(root.optString("type") != "penkhata-backup") return "That file is not a PenKhata backup"
+    restoreProblems.clear()
     val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
     val ed = prefs.edit()
     var settingsCount = 0
@@ -9792,7 +9841,9 @@ fun restoreJson(ctx: Context, text: String): String {
     val repaired = try { repairAggregates(ctx) } catch(e: Exception) { 0 }
     return "Restored $settingsCount settings, $inv invoices, $led ledger entries, $exp expenses, $st stock lines." +
            " Customers rebuilt from bills: " + countRows(ctx, "customers") + "." +
-           (if(repaired > 0) " Rebuilt tax for $repaired old bill(s)." else "")
+           (if(repaired > 0) " Rebuilt tax for $repaired old bill(s)." else "") +
+           (if(restoreProblems.isEmpty()) ""
+            else " NOT RESTORED - " + restoreProblems.joinToString("; ") + ". Tell the developer.")
 }
 
 fun saveInvoiceData(ctx: Context, ms: Long, isQuote: Boolean, invNo: String, dateStr: String, payMode: String, delNote: String,
@@ -10161,19 +10212,9 @@ fun createPdf(ctx: Context, isQuote: Boolean, invNo: String, date: String, payMo
     val sigX = (c5 + m + w) / 2
     c.drawText("For, $sName",sigX,dy+20,p)
     c.drawText("Authorised Signatory",sigX,m+h-10,p)
-    // UPI QR, bottom left, clear of the declaration and the signature block
-    if(sUpi.isNotBlank() && calc.grand > 0.004) {
-        val qr = qrBitmap(upiLink(sUpi, sName, calc.grand, "Bill " + invNo), 320)
-        if(qr != null) {
-            val qp = Paint().apply { isFilterBitmap = true }
-            c.drawBitmap(qr, null, android.graphics.RectF(m+5, 744f, m+67, 806f), qp)
-            p.textSize = 7f; p.textAlign = Paint.Align.LEFT; p.isFakeBoldText = false
-            c.drawText("Scan to pay \u20b9" + fmt(calc.grand), m+72, 756f, p)
-            c.drawText("UPI: " + sUpi, m+72, 768f, p)
-            c.drawText("Open any UPI app", m+72, 780f, p)
-            p.textSize = 8f
-        }
-    }
+    // No payment QR on the invoice. It carried a live amount, so a bill paid in full still invited
+    // a second payment, and the amount could disagree with the stored total. The invoice states
+    // what was paid; collecting money is the counter's job, not the paper's.
     p.isFakeBoldText=false; p.textSize=8f; p.textAlign=Paint.Align.CENTER
     c.drawText("Computer generated invoice.",midX,m+h+15,p)
     doc.finishPage(page)

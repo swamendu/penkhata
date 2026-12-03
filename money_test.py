@@ -268,6 +268,64 @@ def test_source_agrees():
 
 
 
+# ---------------------------------------------------------------- the restore must match the schema
+# BACKUP_TABLES names a column list for each table. When that list drifts from the CREATE TABLE,
+# every insert for that table fails and the restore empties it in silence - which is exactly how
+# the GRNs, the finance records and the schemes once vanished from a restored phone.
+def _split_cols(body):
+    out, depth, cur = [], 0, ""
+    for ch in body:
+        if ch == "(": depth += 1
+        if ch == ")": depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur); cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return out
+
+def test_backup_schema_agrees():
+    import os, re
+    print("backup columns match the schema")
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(here, "app", "src", "main", "java", "com", "example", "penkhata", "MainActivity.kt"),
+                  os.path.join(here, "..", "app", "src", "main", "java", "com", "example", "penkhata", "MainActivity.kt"),
+                  os.path.join(here, "MainActivity.kt")]
+    path = next((p for p in candidates if os.path.exists(p)), None)
+    if path is None:
+        print("  SKIP  MainActivity.kt not found next to this script")
+        return
+    src = io.open(path, encoding="utf-8").read()
+
+    schema = {}
+    for m in re.finditer(r'CREATE TABLE (?:IF NOT EXISTS )?([a-z_]+)\s*\((.*?)\)"""', src, re.S):
+        cols = set()
+        for part in _split_cols(m.group(2)):
+            name = part.strip().split(" ")[0].strip()
+            if re.fullmatch(r"[a-z_][a-z0-9_]*", name or ""):
+                cols.add(name)
+        if cols:
+            schema[m.group(1)] = cols
+
+    ok("the schema was read", len(schema) > 15)
+    blk = src[src.index("val BACKUP_TABLES"):]
+    blk = blk[:blk.index("\n]")] if "\n]" in blk else blk[:4000]
+    checked = 0
+    for m in re.finditer(r'"([a-z_]+)" to listOf\((.*?)\)', blk, re.S):
+        table = m.group(1)
+        names = re.findall(r'"([a-z_]+)"', m.group(2))
+        have = schema.get(table)
+        ok("restored table exists: " + table, have is not None)
+        if have is None:
+            continue
+        missing = [c for c in names if c not in have]
+        ok("every restored column of " + table + " exists", not missing)
+        if missing:
+            print("      " + table + " asks for columns the table does not have: " + ", ".join(missing))
+        checked += 1
+    ok("at least a dozen tables were checked", checked >= 12)
+
+
 # ---------------------------------------------------------------- price list
 def parse_price_row(dp, mop, cash, card, finance):
     """Mirror of the landing-price fallback: when a mode has no price, the MOP is what applies."""
@@ -343,7 +401,8 @@ def test_merge():
 
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
-               test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees):
+               test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
+               test_backup_schema_agrees):
         fn()
     print()
     if FAIL:
