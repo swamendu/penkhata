@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.55 · two levels"
+const val APP_VERSION = "9.56 · matrix"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -6280,9 +6280,73 @@ fun PurchaseScreen(onDone: () -> Unit) {
                 }
             }
         }
-        if(brandFilter.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text("Variant matrix", fontSize = 11.sp, color = Color.Gray)
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(if(brandFilter.isBlank()) "Brand matrix" else "Variant matrix", fontSize = 11.sp, color = Color.Gray)
             TextButton(onClick = { matrixMode = !matrixMode }) { Text(if(matrixMode) "SHOW LIST" else "SHOW MATRIX", fontSize = 11.sp) }
+        }
+        if(matrixMode && brandFilter.isBlank()) {
+            // rows are brands, columns are categories: the shape of the whole shop on one screen,
+            // which is the question "what do I actually have" that a list answers badly.
+            val catOf: (StockEntry) -> String = { if(it.cls.isBlank()) "OTHER" else it.cls.uppercase() }
+            val brandOf: (StockEntry) -> String = { if(it.brand.isBlank()) "OTHER" else it.brand.uppercase() }
+            val cats = stock.groupBy(catOf).map { (c, l) -> c to l.sumOf { it.qty } }
+                .sortedByDescending { it.second }
+            val top = cats.take(4).map { it.first }
+            val rest = cats.drop(4).map { it.first }.toSet()
+            val rowsM = stock.groupBy(brandOf).map { (b, l) -> Triple(b, l, l.sumOf { it.qty }) }
+                .sortedByDescending { it.third }
+            val short: (String) -> String = { c ->
+                when(c) {
+                    "MOBILE" -> "Mob"
+                    "NECKBAND" -> "Neck"
+                    "CHARGER" -> "Chg"
+                    "ACCESSORIES" -> "Acc"
+                    "POWER BANK" -> "Pwr"
+                    "WATCH" -> "Wch"
+                    "KEYPAD MOBILE" -> "Key"
+                    else -> c.take(4)
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("BRAND", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.8f))
+                    top.forEach { c -> Text(short(c), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f)) }
+                    if(rest.isNotEmpty()) Text("Oth", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f))
+                    Text("ALL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f))
+                }
+                Divider()
+                rowsM.forEach { r ->
+                    val b = r.first; val l = r.second; val tot = r.third
+                    Row(Modifier.fillMaxWidth().clickable { brandFilter = b; matrixMode = false }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(b, fontSize = 10.sp, modifier = Modifier.weight(1.8f), maxLines = 1)
+                        top.forEach { c ->
+                            val n = l.filter { catOf(it) == c }.sumOf { it.qty }
+                            Text(if(n == 0) "\u2013" else n.toString(), fontSize = 10.sp,
+                                color = if(n == 0) Color.Gray else Color(0xFF1A1A1A), modifier = Modifier.weight(1f))
+                        }
+                        if(rest.isNotEmpty()) {
+                            val n = l.filter { catOf(it) in rest }.sumOf { it.qty }
+                            Text(if(n == 0) "\u2013" else n.toString(), fontSize = 10.sp,
+                                color = if(n == 0) Color.Gray else Color(0xFF1A1A1A), modifier = Modifier.weight(1f))
+                        }
+                        Text(tot.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    }
+                    Divider(color = Color(0x14000000))
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("TOTAL", fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.8f))
+                    top.forEach { c ->
+                        Text(stock.filter { catOf(it) == c }.sumOf { it.qty }.toString(), fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    }
+                    if(rest.isNotEmpty()) Text(stock.filter { catOf(it) in rest }.sumOf { it.qty }.toString(),
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(stock.sumOf { it.qty }.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                }
+                Text("Tap a brand to open its models and variants.", fontSize = 9.sp, color = Color.Gray,
+                    modifier = Modifier.padding(top = 3.dp))
+            }
         }
         if(brandFilter.isNotBlank() && matrixMode) {
             // rows are models, columns are variants, cells are units - the shape of a price list
