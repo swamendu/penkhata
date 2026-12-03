@@ -3380,7 +3380,7 @@ fun FinanceScreen() {
             }
         }
         LoadErrorNote("finance")
-        if(!loadedOnce) item { SkeletonRows(5) }
+        if(!loadedOnce) SkeletonRows(5)
         if(shown.isEmpty() && loadedOnce) {
             Text(if(filter == "ALL") "No loans yet." else "Nothing " + filter.lowercase() + " right now.",
                 fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
