@@ -27,9 +27,15 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am force-stop com.google.android.apps.nexuslauncher
 adb shell am start -n $PKG/.MainActivity
 sleep 12
-calm
-# no taps needed: this is the screen that opens, and the one a layout regression hits first
+# no taps needed: this is the screen that opens, and the one a layout regression hits first.
+# captured before calm(), because a BACK press here raises the exit dialog over the top of it.
 shot 00-launch
+# a fresh install opens on onboarding, so walk past it before looking for MENU
+tap_text "One shop" >/dev/null 2>&1
+sleep 2
+tap_text "This is a new shop" >/dev/null 2>&1
+sleep 4
+calm
 
 # Stock, through the menu
 tap_text "MENU" >/dev/null 2>&1 || adb shell input tap 75 213
