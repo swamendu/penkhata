@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.52 · integrity"
+const val APP_VERSION = "9.53 · speed"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1243,6 +1243,45 @@ fun TypeScale(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalDensity provides Density(density = base.density, fontScale = base.fontScale * s)
     ) { content() }
+}
+
+// ---------------------------------------------------------------- when a load fails, say so
+// Every screen here reads the database inside a try/catch, because one bad row must not crash the
+// app. The cost is that a query which fails looks exactly like a table with no rows - which is how
+// "Supplier Payments is empty" and "Finance shows 0 loans" both looked like missing data.
+// A loader records why it failed, and the screen prints it.
+val loaderErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+fun noteLoadError(where: String, e: Exception) {
+    loaderErrors[where] = e.message ?: e.javaClass.simpleName
+}
+fun clearLoadError(where: String) { loaderErrors.remove(where) }
+
+@Composable
+fun LoadErrorNote(where: String, modifier: Modifier = Modifier) {
+    val msg = loaderErrors[where] ?: return
+    Text("\u26a0 Could not read the database: " + msg,
+        fontSize = 11.sp, color = Color(0xFFB26A00), modifier = modifier.padding(vertical = 4.dp))
+}
+
+// A list that is still loading shows grey bars where the rows will be, so a screen never looks
+// empty and then jumps. It is the difference between "nothing here" and "still reading".
+@Composable
+fun SkeletonRows(count: Int = 6, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        repeat(count) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.fillMaxWidth(0.55f).height(12.dp).background(Color(0x14000000)))
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.fillMaxWidth(0.35f).height(9.dp).background(Color(0x0F000000)))
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.width(64.dp).height(12.dp).background(Color(0x14000000)))
+            }
+            Divider(color = Color(0x0F000000))
+        }
+    }
 }
 
 // ---------------------------------------------------------------- data health, and the month a screen should open on
@@ -3173,6 +3212,8 @@ fun FinanceScreen() {
         value = withContext(Dispatchers.IO) { loadFinance(ctx) }
     }
     val shown = if(filter == "ALL") loans else loans.filter { it.status == filter }
+    var loadedOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(loans) { loadedOnce = true }
     val pending = loans.filter { it.status == "PENDING" }.sumOf { it.financed }
 
     if(openLoan != null) {
@@ -3338,7 +3379,9 @@ fun FinanceScreen() {
                 }
             }
         }
-        if(shown.isEmpty()) {
+        LoadErrorNote("finance")
+        if(!loadedOnce) item { SkeletonRows(5) }
+        if(shown.isEmpty() && loadedOnce) {
             Text(if(filter == "ALL") "No loans yet." else "Nothing " + filter.lowercase() + " right now.",
                 fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
             Text(if(loans.isEmpty())
@@ -3376,6 +3419,8 @@ fun CrmScreen() {
     val rows by produceState(initialValue = emptyList<CustomerRow>(), reload) {
         value = withContext(Dispatchers.IO) { loadCustomerRows(ctx) }
     }
+    var custLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(rows) { if(rows.isNotEmpty()) custLoaded = true }
     var q by rememberSaveable { mutableStateOf("") }
     var seg by rememberSaveable { mutableStateOf("due") }
     var summary by rememberSaveable { mutableStateOf(prefBool(prefs, "crmSummary", false)) }
@@ -3546,7 +3591,9 @@ fun CrmScreen() {
             TextButton(onClick = { showSegments = true }) { Text("MORE \u25be", fontSize = 11.sp) }
         }
 
-        if(rows.isEmpty()) {
+        LoadErrorNote("customers")
+        if(rows.isEmpty() && !custLoaded) SkeletonRows(8)
+        if(rows.isEmpty() && custLoaded) {
             Text("No customers yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
             Text("They appear here as soon as a bill is made with a phone number.", fontSize = 12.sp, color = Color.Gray)
         } else if(shown.isEmpty()) {
@@ -4562,7 +4609,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
     var scanOpen by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     // the count is kept per model, not per unit: a shop counts boxes, not rows
-    var countedByGroup by remember { mutableStateOf(mapOf<String, String>()) }
+    val countedByGroup = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     var scanned by remember { mutableStateOf(setOf<String>()) }
     val stock by produceState(initialValue = emptyList<StockEntry>(), reload) { value = withContext(Dispatchers.IO) { loadStock(ctx) } }
     val audits by produceState(initialValue = emptyList<StockAudit>(), reload) { value = withContext(Dispatchers.IO) { loadAudits(ctx) } }
@@ -4589,7 +4636,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
             scanned = scanned + code.trim()
             val list = groups.firstOrNull { it.first == key }?.second ?: listOf(hit)
             val now = (countedByGroup[key]?.toIntOrNull() ?: bookOf(list)) 
-            countedByGroup = countedByGroup + (key to (now).toString())
+            countedByGroup[key] = now.toString()
             Toast.makeText(ctx, hit.model + " counted", Toast.LENGTH_SHORT).show()
         }
     }, onClose = { scanOpen = false })
@@ -4644,7 +4691,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
                 Text(book.toString(), fontSize = 12.sp, modifier = Modifier.width(38.dp))
                 OutlinedTextField(
                     countedByGroup[key] ?: book.toString(),
-                    { v -> countedByGroup = countedByGroup + (key to v) },
+                    { v -> countedByGroup[key] = v },
                     modifier = Modifier.width(62.dp).height(56.dp), singleLine = true,
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -4661,6 +4708,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
             val bookUnits = stock.sumOf { it.qty }
             var countedUnits = 0
             for((key, list) in groups) countedUnits += countedOf(key, list)
+            val untouched = groups.count { countedByGroup[it.first] == null }
             val varianceValue = groups.sumOf { (key, list) -> (countedOf(key, list) - bookOf(list)) * list.first().cost }
             Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Book units", fontSize = 13.sp); Text(bookUnits.toString(), fontSize = 13.sp) }
@@ -4670,6 +4718,9 @@ fun StockAuditScreen(onDone: () -> Unit) {
                     Text((countedUnits - bookUnits).toString() + " units  \u00b7  \u20b9" + fmt(varianceValue),
                         fontWeight = FontWeight.Bold, color = if(countedUnits == bookUnits) Color(0xFF2E7D32) else Color.Red)
                 }
+                if(untouched > 0 && untouched < groups.size)
+                    Text(untouched.toString() + " of " + groups.size + " model(s) not counted yet",
+                        fontSize = 11.sp, color = Color(0xFFB26A00))
                 if(scanned.isNotEmpty()) Text(scanned.size.toString() + " unit(s) scanned", fontSize = 11.sp, color = Color(0xFF1565C0))
                 Button(onClick = {
                     saving = true
@@ -4693,7 +4744,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
                         saving = false
                         if(ok) {
                             Toast.makeText(ctx, "Audit saved. Stock corrected to the counted figures.", Toast.LENGTH_LONG).show()
-                            countedByGroup = mapOf(); scanned = setOf(); note = ""; reload++
+                            countedByGroup.clear(); scanned = setOf(); note = ""; reload++
                         } else {
                             Toast.makeText(ctx, "Could not save the audit", Toast.LENGTH_LONG).show()
                         }
@@ -8528,21 +8579,28 @@ fun saveFinance(ctx: Context, f: FinanceRec) {
 fun loadFinance(ctx: Context, statusFilter: String = ""): List<FinanceRec> {
     val out = mutableListOf<FinanceRec>()
     try {
-        val where = if(statusFilter.isBlank()) "" else " WHERE status = ?"
+        clearLoadError("finance")
+        // A column this build does not have is read as its default instead of failing the whole
+        // query. The screen showed "0 loans" over a table of 58 because one missing column threw
+        // and the catch turned that into an empty list.
+        val have = tableColumns(ctx, "finance")
+        fun col(n: String, def: String) = if(n in have) "IFNULL(" + n + "," + def + ")" else def
+        val where = if(statusFilter.isBlank()) "" else " WHERE " + col("status", "'PENDING'") + " = ?"
         val args = if(statusFilter.isBlank()) null else arrayOf(statusFilter)
         db(ctx).readableDatabase.rawQuery(
-            "SELECT ms, IFNULL(inv,''), IFNULL(date,''), IFNULL(buyer,''), IFNULL(phone,''), IFNULL(lender,''), " +
-            "IFNULL(tenure,0), IFNULL(loanId,''), IFNULL(downCash,0), IFNULL(downCard,0), IFNULL(downUpi,0), " +
-            "IFNULL(financed,0), IFNULL(dbd,0), IFNULL(dbdMode,''), IFNULL(disbursed,0), IFNULL(status,'PENDING'), " +
-            "IFNULL(note,''), IFNULL(createdMs,0), IFNULL(settlementUtr,''), IFNULL(receivedAmt,0), " +
-            "IFNULL(settledDate,'') FROM finance" + where + " ORDER BY ms DESC", args).use { c ->
+            "SELECT " + listOf(col("ms","0"), col("inv","''"), col("date","''"), col("buyer","''"), col("phone","''"),
+                col("lender","''"), col("tenure","0"), col("loanId","''"), col("downCash","0"), col("downCard","0"),
+                col("downUpi","0"), col("financed","0"), col("dbd","0"), col("dbdMode","''"), col("disbursed","0"),
+                col("status","'PENDING'"), col("note","''"), col("createdMs","0"), col("settlementUtr","''"),
+                col("receivedAmt","0"), col("settledDate","''")).joinToString(", ") +
+            " FROM finance" + where + " ORDER BY " + col("ms","0") + " DESC", args).use { c ->
             while(c.moveToNext()) out.add(FinanceRec(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
                 c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "", c.getInt(6), c.getString(7) ?: "",
                 c.getDouble(8), c.getDouble(9), c.getDouble(10), c.getDouble(11), c.getDouble(12), c.getString(13) ?: "",
                 c.getDouble(14), c.getString(15) ?: "", c.getString(16) ?: "", c.getLong(17),
                 c.getString(18) ?: "", c.getDouble(19), c.getString(20) ?: ""))
         }
-    } catch(e: Exception) { }
+    } catch(e: Exception) { noteLoadError("finance", e) }
     return out
 }
 
@@ -9105,6 +9163,10 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             // a month of bills, one invoice, a model on the shelf: each of these is a range read
             // only if the column is indexed, otherwise the whole table is scanned every time
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_ms ON bills(ms)")
+            // loadCustomerRows joins on TRIM(bphone) = customers.phone. An index on the expression,
+            // not on the column, is what turns that join into a lookup instead of a scan of every
+            // bill for every customer. SQLite has supported expression indexes since 3.9.
+            try { safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_phone ON bills(TRIM(bphone))") } catch(e: Exception) { }
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_inv ON bills(inv)")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_model ON stock(model)")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
