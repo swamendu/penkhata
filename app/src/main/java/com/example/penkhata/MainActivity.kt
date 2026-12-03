@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.53 · speed"
+const val APP_VERSION = "9.54 · chips"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -4608,6 +4608,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     var scanOpen by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var brand by rememberSaveable { mutableStateOf("") }
     // the count is kept per model, not per unit: a shop counts boxes, not rows
     val countedByGroup = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     var scanned by remember { mutableStateOf(setOf<String>()) }
@@ -4620,10 +4621,20 @@ fun StockAuditScreen(onDone: () -> Unit) {
     }
     fun bookOf(list: List<StockEntry>): Int = list.sumOf { it.qty }
     fun countedOf(key: String, list: List<StockEntry>): Int = countedByGroup[key]?.toIntOrNull() ?: bookOf(list)
-    val shownGroups = remember(groups, query) {
+    // A shop counts one shelf at a time. The chips narrow the list to a brand before the count
+    // starts, so 34 models become six brands and the scroll becomes manageable.
+    val brands = remember(stock) {
+        stock.groupBy { it.brand.trim().ifBlank { "\u2014" } }
+            .map { (b, list) -> Triple(b, list.map { e -> e.model + " " + e.variant }.toSet().size, list.sumOf { it.qty }) }
+            .sortedByDescending { it.third }
+    }
+    val shownGroups = remember(groups, query, brand) {
         val q = query.trim()
-        if(q.isBlank()) groups else groups.filter { (k, l) ->
-            k.contains(q, true) || l.any { it.imeiList().any { s -> s.contains(q, true) } }
+        groups.filter { (k, l) ->
+            val b = l.first().brand.trim().ifBlank { "\u2014" }
+            (brand.isBlank() || b == brand) &&
+            (q.isBlank() || k.contains(q, true) || b.contains(q, true) ||
+                l.any { e -> e.imeiList().any { s -> s.contains(q, true) } })
         }
     }
 
@@ -4657,6 +4668,25 @@ fun StockAuditScreen(onDone: () -> Unit) {
                     modifier = Modifier.weight(1f), singleLine = true)
                 Spacer(Modifier.width(6.dp))
                 Button(onClick = { scanOpen = true }, modifier = Modifier.padding(top = 4.dp)) { Text("SCAN", fontSize = 12.sp) }
+            }
+            if(brands.size > 1) {
+                Spacer(Modifier.height(7.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val chip: @Composable (String, String) -> Unit = { label, value ->
+                        val on = brand == value
+                        Button(onClick = { brand = if(on) "" else value },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(end = 5.dp).height(32.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if(on) Color(0xFF2E7D32) else Color(0xFFEDEDED))) {
+                            Text(label, fontSize = 11.sp, maxLines = 1,
+                                color = if(on) Color.White else Color(0xFF1A1A1A))
+                        }
+                    }
+                    chip("All " + groups.size, "")
+                    brands.forEach { br -> chip(br.first + " " + br.second, br.first) }
+                }
             }
             if(stock.isEmpty()) Column(Modifier.padding(top = 8.dp)) {
                 Text("No stock to count.", fontSize = 13.sp)
