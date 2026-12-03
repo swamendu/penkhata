@@ -28,6 +28,8 @@ adb shell am force-stop com.google.android.apps.nexuslauncher
 adb shell am start -n $PKG/.MainActivity
 sleep 12
 calm
+# no taps needed: this is the screen that opens, and the one a layout regression hits first
+shot 00-launch
 
 # Stock, through the menu
 tap_text "MENU" >/dev/null 2>&1 || adb shell input tap 75 213

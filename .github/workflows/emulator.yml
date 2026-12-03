@@ -2,7 +2,7 @@ name: Emulator screenshots
 on:
   workflow_dispatch:
   push:
-    branches: [ main, emulator-test ]
+    branches: [ main, emulator-test, 'iteration/**' ]
 
 jobs:
   screens:

@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.50 · reading size"
+const val APP_VERSION = "9.51 · stage 1"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1245,6 +1245,44 @@ fun TypeScale(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+// ---------------------------------------------------------------- data health, and the month a screen should open on
+// A month-based screen that opens on an empty month looks broken. These two helpers fix that, and
+// make the database itself visible - so "nothing shows" can be told apart from "nothing is there".
+fun latestBillMs(ctx: Context): Long = try {
+    db(ctx).readableDatabase.rawQuery(
+        "SELECT MAX(ms) FROM bills WHERE IFNULL(cancelled,0)=0 AND IFNULL(quote,0)=0", null).use { c ->
+        if(c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+    }
+} catch(e: Exception) { 0L }
+
+// how many months back the newest bill is: 0 = this month, -1 = last month
+fun latestMonthOffset(ctx: Context): Int {
+    val latest = latestBillMs(ctx)
+    if(latest <= 0L) return 0
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = latest }
+    return (then.get(Calendar.YEAR) - now.get(Calendar.YEAR)) * 12 +
+           (then.get(Calendar.MONTH) - now.get(Calendar.MONTH))
+}
+
+// the tables a shop cannot re-enter by hand, in the order an owner would look for them
+val HEALTH_TABLES = listOf("bills", "customers", "stock", "units", "grn", "grn_lines",
+    "grn_payments", "skus", "models", "brands", "distributors", "schemes", "scheme_claims",
+    "finance", "settlements", "ledger", "expenses", "audits", "price_drops")
+
+fun dataHealth(ctx: Context): List<Pair<String, Int>> = HEALTH_TABLES.map { it to countRows(ctx, it) }
+
+fun dbSizeBytes(ctx: Context): Long = try {
+    ctx.getDatabasePath("penkhata.db").length()
+} catch(e: Exception) { 0L }
+
+// quick_check is the cheap integrity test; it reads every page without the full index verification
+fun dbIntegrityOk(ctx: Context): Boolean = try {
+    db(ctx).readableDatabase.rawQuery("PRAGMA quick_check", null).use { c ->
+        c.moveToFirst() && (c.getString(0) ?: "").equals("ok", true)
+    }
+} catch(e: Exception) { false }
+
 // ---------------------------------------------------------------- first run
 // Nothing is asked over a half-made invoice. The app introduces itself, asks one question at a
 // time, and then puts the shop in front of the screen it needs.
@@ -1818,7 +1856,11 @@ fun BillsScreen() {
             item { Text(hits.size.toString() + " result(s)", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp)) }
             items(hits.take(200), key = { it.ms }) { r -> BillRowView(r) { sheetFor = r.ms } }
         } else if(months.isEmpty()) {
-            item { Text("No bills yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp)) }
+            item { Column(Modifier.padding(top = 12.dp)) {
+                Text("No bills in this period.", fontSize = 13.sp, color = Color.Gray)
+                Text("Change the period chips above, or make a bill - Billing is the first menu item.",
+                    fontSize = 12.sp, color = Color.Gray)
+            } }
         } else {
             items(monthRowsFlat.size) { idx ->
                 val (year, m) = monthRowsFlat[idx]
@@ -1980,7 +2022,7 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
 fun SalesReportScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var monthOffset by rememberSaveable { mutableStateOf(0) }
+    var monthOffset by rememberSaveable { mutableStateOf(latestMonthOffset(ctx)) }
     var tab by rememberSaveable { mutableStateOf("daily") }
     var busy by remember { mutableStateOf(false) }
 
@@ -2518,7 +2560,7 @@ fun SchemeScreen() {
 @Composable
 fun MarginScreen() {
     val ctx = LocalContext.current
-    var monthOffset by rememberSaveable { mutableStateOf(0) }
+    var monthOffset by rememberSaveable { mutableStateOf(latestMonthOffset(ctx)) }
     var openBrand by remember { mutableStateOf("") }
     var openBill by remember { mutableStateOf<Long?>(null) }
     val monthStart = remember(monthOffset) {
@@ -2639,7 +2681,7 @@ fun MarginScreen() {
 fun GstScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var monthOffset by rememberSaveable { mutableStateOf(0) }
+    var monthOffset by rememberSaveable { mutableStateOf(latestMonthOffset(ctx)) }
     val monthStart = remember(monthOffset) {
         Calendar.getInstance().apply {
             set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
@@ -3654,7 +3696,11 @@ fun CustomerPage(phone: String, prefs: android.content.SharedPreferences, onBack
         }
         Text("BILL HISTORY", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
         Divider(Modifier.padding(vertical = 4.dp))
-        if(bills.isEmpty()) Text("No bills yet.", fontSize = 12.sp, color = Color.Gray)
+        if(bills.isEmpty()) Column {
+            Text("Nothing recorded for this customer yet.", fontSize = 13.sp, color = Color.Gray)
+            Text("Their bills and khata entries appear here once they buy something.",
+                fontSize = 12.sp, color = Color.Gray)
+        }
         bills.forEach { b ->
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -4565,7 +4611,11 @@ fun StockAuditScreen(onDone: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Button(onClick = { scanOpen = true }, modifier = Modifier.padding(top = 4.dp)) { Text("SCAN", fontSize = 12.sp) }
             }
-            if(stock.isEmpty()) Text("No stock to count.", fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            if(stock.isEmpty()) Column(Modifier.padding(top = 8.dp)) {
+                Text("No stock to count.", fontSize = 13.sp)
+                Text("An audit counts what is on the shelf. Receive stock first - Stock, then Received.",
+                    fontSize = 12.sp, color = Color.Gray)
+            }
         }
 
         item {
@@ -5312,7 +5362,11 @@ fun GrnScreen(onDone: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Button(onClick = { showReceive = true }, modifier = Modifier.fillMaxWidth()) { Text("NEW RECEIPT") }
         Spacer(Modifier.height(8.dp))
-        if(grns.isEmpty()) Text("Nothing received yet.", fontSize = 13.sp)
+        if(grns.isEmpty()) Column {
+            Text("Nothing received yet.", fontSize = 13.sp)
+            Text("A GRN is made from a distributor's challan: Stock, then Received, then NEW RECEIPT.",
+                fontSize = 12.sp, color = Color.Gray)
+        }
         grns.forEach { g ->
             Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(12.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -6596,6 +6650,7 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
     var restoreAuto by remember { mutableStateOf<File?>(null) }
     var autoReload by remember { mutableStateOf(0) }
      var mergeReload by remember { mutableStateOf(0) }
+     var healthReload by remember { mutableStateOf(0) }
     var confirmAll by remember { mutableStateOf(false) }
     fun doRestoreBytes(bytes: ByteArray) {
         scope.launch {
@@ -6862,6 +6917,33 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
     }
 }}
 }
+// what is actually inside this phone: a zero row count is the difference between an empty screen
+// and a restore that silently missed a table
+Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text("What is in this phone", fontWeight = FontWeight.Bold)
+        TextButton(onClick = { healthReload++ }) { Text("REFRESH", fontSize = 11.sp) }
+    }
+    val health = remember(healthReload) { dataHealth(ctx) }
+    val size = remember(healthReload) { dbSizeBytes(ctx) }
+    val ok = remember(healthReload) { dbIntegrityOk(ctx) }
+    Text(fileSizeLabel(size) + "   \u00b7   " + (if(ok) "integrity ok" else "INTEGRITY CHECK FAILED"),
+        fontSize = 11.sp, fontWeight = FontWeight.Bold,
+        color = if(ok) Color(0xFF2E7D32) else Color.Red)
+    Spacer(Modifier.height(4.dp))
+    health.chunked(2).forEach { pair ->
+        Row(Modifier.fillMaxWidth()) {
+            pair.forEach { (name, n) ->
+                Text(name + "  " + n, fontSize = 11.sp, maxLines = 1,
+                    color = if(n == 0) Color(0xFFB26A00) else Color(0xFF1A1A1A),
+                    modifier = Modifier.weight(1f))
+            }
+            if(pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+    Text("A zero means that table is empty - the restore or the import did not bring it in.",
+        fontSize = 10.sp, color = Color.Gray, modifier = Modifier.padding(top = 5.dp))
+}}
      if(restoreAuto != null) AlertDialog(
         onDismissRequest = { restoreAuto = null },
         title = { Text("Restore this backup?") },
