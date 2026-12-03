@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.56 · matrix"
+const val APP_VERSION = "9.57 · crm matrix"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3409,6 +3409,90 @@ fun FinanceScreen() {
     }
 }
 
+// ---------------------------------------------------------------- customer matrix
+// Spend down, recency across. The question a list answers badly is "how many of my good
+// customers have gone quiet", and that is one glance here. Tapping a cell names them.
+@Composable
+fun CrmMatrix(rows: List<CustomerRow>, now: Long, onOpen: (String) -> Unit) {
+    val valueLabels = listOf("\u20b91L+", "\u20b950k-1L", "\u20b925-50k", "\u20b910-25k", "under 10k")
+    val recLabels = listOf("30 days", "3 m", "6 m", "1 y", "older")
+    fun bandOf(v: Double): Int = when {
+        v >= 100000.0 -> 0
+        v >= 50000.0 -> 1
+        v >= 25000.0 -> 2
+        v >= 10000.0 -> 3
+        else -> 4
+    }
+    fun recOf(lastMs: Long): Int {
+        val d = (now - lastMs) / 86400000.0
+        return when {
+            d <= 30 -> 0
+            d <= 90 -> 1
+            d <= 180 -> 2
+            d <= 365 -> 3
+            else -> 4
+        }
+    }
+    // spendFy is what they have spent this financial year, which is what the bands mean
+    val grid = remember(rows) {
+        val g = Array(5) { IntArray(5) }
+        for(r in rows) g[bandOf(r.spendFy)][recOf(r.lastMs)]++
+        g
+    }
+    var pick by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Text("SPEND \u2193 / LAST \u2192", fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                color = Color.Gray, modifier = Modifier.weight(1.5f))
+            recLabels.forEach { c ->
+                Text(c, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray,
+                    modifier = Modifier.weight(1f))
+            }
+        }
+        Divider()
+        valueLabels.forEachIndexed { v, label ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, fontSize = 10.sp, modifier = Modifier.weight(1.5f), maxLines = 1)
+                for(c in 0..4) {
+                    val n = grid[v][c]
+                    Text(if(n == 0) "\u2013" else n.toString(), fontSize = 10.sp,
+                        color = if(n == 0) Color.Gray else Color(0xFF1A1A1A),
+                        fontWeight = if(c <= 1 && v <= 1 && n > 0) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f).clickable(enabled = n > 0) { pick = v to c })
+                }
+            }
+            Divider(color = Color(0x14000000))
+        }
+        Text("Tap a number to see who they are. Top left is your best, most recent buyers.",
+            fontSize = 9.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+    }
+
+    if(pick != null) {
+        val (v, c) = pick!!
+        val people = rows.filter { bandOf(it.spendFy) == v && recOf(it.lastMs) == c }
+            .sortedByDescending { it.spendFy }
+        AlertDialog(
+            onDismissRequest = { pick = null },
+            title = { Text(valueLabels[v] + "  \u00b7  " + recLabels[c], fontSize = 15.sp) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 420.dp)) {
+                Text(people.size.toString() + " customer(s)", fontSize = 11.sp, color = Color.Gray)
+                people.forEach { r ->
+                    Row(Modifier.fillMaxWidth().clickable { pick = null; onOpen(r.phone) }.padding(vertical = 6.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if(r.name.isBlank()) r.phone else r.name, fontSize = 13.sp, maxLines = 1)
+                            Text(r.phone + "  \u00b7  " + r.bills + " bill(s)", fontSize = 10.sp, color = Color.Gray)
+                        }
+                        Text("\u20b9" + inr(r.spendFy), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Divider(color = Color(0x0F000000))
+                }
+            } },
+            confirmButton = { TextButton(onClick = { pick = null }) { Text("CLOSE") } }
+        )
+    }
+}
+
 // ---------------------------------------------------------------- CRM screen
 @Composable
 fun CrmScreen() {
@@ -3424,6 +3508,7 @@ fun CrmScreen() {
     var q by rememberSaveable { mutableStateOf("") }
     var seg by rememberSaveable { mutableStateOf("due") }
     var summary by rememberSaveable { mutableStateOf(prefBool(prefs, "crmSummary", false)) }
+    var crmMatrix by rememberSaveable { mutableStateOf(false) }
     var openPhone by remember { mutableStateOf<String?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var addName by remember { mutableStateOf("") }
@@ -3588,12 +3673,19 @@ fun CrmScreen() {
                 "dormant" -> "Dormant"; "finance" -> "Finance"; "gst" -> "GSTIN"; "lost" -> "Lost"; else -> "All"
             }
             if(seg != "due" && seg != "top" && seg != "all") Text(segLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+            TextButton(onClick = { crmMatrix = !crmMatrix },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                Text(if(crmMatrix) "LIST" else "MATRIX", fontSize = 11.sp,
+                    color = if(crmMatrix) Color(0xFF2E7D32) else Color(0xFF1A1A1A))
+            }
             TextButton(onClick = { showSegments = true }) { Text("MORE \u25be", fontSize = 11.sp) }
         }
 
         LoadErrorNote("customers")
         if(rows.isEmpty() && !custLoaded) SkeletonRows(8)
-        if(rows.isEmpty() && custLoaded) {
+        if(crmMatrix && rows.isNotEmpty()) {
+            CrmMatrix(rows, now) { phone -> openPhone = phone }
+        } else if(rows.isEmpty() && custLoaded) {
             Text("No customers yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
             Text("They appear here as soon as a bill is made with a phone number.", fontSize = 12.sp, color = Color.Gray)
         } else if(shown.isEmpty()) {
