@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.54 · chips"
+const val APP_VERSION = "9.55 · two levels"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -4628,6 +4628,12 @@ fun StockAuditScreen(onDone: () -> Unit) {
             .map { (b, list) -> Triple(b, list.map { e -> e.model + " " + e.variant }.toSet().size, list.sumOf { it.qty }) }
             .sortedByDescending { it.third }
     }
+    // Level one of the count: the brands, with what each shelf holds. Built once per stock load.
+    val brandList = remember(stock) {
+        stock.groupBy { it.brand.trim().ifBlank { "\u2014" } }
+            .map { (b, list) -> Triple(b, list.groupBy { groupKey(it) }, list.sumOf { it.qty }) }
+            .sortedByDescending { it.third }
+    }
     val shownGroups = remember(groups, query, brand) {
         val q = query.trim()
         groups.filter { (k, l) ->
@@ -4695,12 +4701,52 @@ fun StockAuditScreen(onDone: () -> Unit) {
             }
         }
 
+        if(brand.isBlank()) {
+            // Level one: a row per brand, so the whole shelf is visible before a single count is
+            // typed. Tap a brand to open its models.
+            item {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("BRAND", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f))
+                    Text("UNITS", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(52.dp))
+                    Text("", modifier = Modifier.width(50.dp))
+                }
+                Divider()
+            }
+            items(brandList, key = { it.first }) { br ->
+                val b = br.first
+                val gs = br.second
+                val book = br.third
+                var counted = 0
+                for((k, l) in gs) counted += countedOf(k, l)
+                val touched = gs.keys.any { countedByGroup[it] != null }
+                val diff = counted - book
+                Row(Modifier.fillMaxWidth().clickable { brand = b }.padding(vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(b, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(gs.size.toString() + " model(s)" +
+                             (if(touched) "  \u00b7  " + counted + " counted" else "  \u00b7  not counted yet"),
+                            fontSize = 10.sp, color = if(touched) Color(0xFF2E7D32) else Color.Gray, maxLines = 1)
+                    }
+                    Text(book.toString(), fontSize = 13.sp, modifier = Modifier.width(52.dp))
+                    Text(if(!touched) "\u2013" else (if(diff == 0) "\u2713" else (if(diff > 0) "+" else "") + diff),
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = if(!touched) Color.Gray else if(diff == 0) Color(0xFF2E7D32) else Color.Red,
+                        modifier = Modifier.width(34.dp))
+                    Text("\u203a", fontSize = 17.sp, color = Color.Gray, modifier = Modifier.width(16.dp))
+                }
+                Divider(color = Color(0x14000000))
+            }
+        } else {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("MODEL", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1f))
                 Text("BOOK", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(38.dp))
                 Text("COUNT", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.width(62.dp))
                 Text("", modifier = Modifier.width(34.dp))
+            }
+            TextButton(onClick = { brand = "" }, contentPadding = PaddingValues(0.dp)) {
+                Text("\u2039 all brands", fontSize = 11.sp)
             }
             Divider()
         }
@@ -4731,6 +4777,7 @@ fun StockAuditScreen(onDone: () -> Unit) {
                     color = if(diff == 0) Color(0xFF2E7D32) else Color.Red, modifier = Modifier.width(34.dp))
             }
             Divider(color = Color(0x14000000))
+        }
         }
 
         item {
