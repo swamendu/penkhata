@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.57 · crm matrix"
+const val APP_VERSION = "9.58 · lazy customers"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3509,6 +3509,7 @@ fun CrmScreen() {
     var seg by rememberSaveable { mutableStateOf("due") }
     var summary by rememberSaveable { mutableStateOf(prefBool(prefs, "crmSummary", false)) }
     var crmMatrix by rememberSaveable { mutableStateOf(false) }
+    var showSegments by remember { mutableStateOf(false) }
     var openPhone by remember { mutableStateOf<String?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var addName by remember { mutableStateOf("") }
@@ -3592,7 +3593,8 @@ fun CrmScreen() {
         return
     }
 
-    Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
+    LazyColumn(Modifier.padding(14.dp)) {
+        item { Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("CUSTOMERS", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = {
@@ -3627,7 +3629,6 @@ fun CrmScreen() {
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true)
 
         // three that cover most of the day, and a sheet for the rest with what each one means
-        var showSegments by remember { mutableStateOf(false) }
         if(showSegments) AlertDialog(
             onDismissRequest = { showSegments = false },
             title = { Text("Show customers") },
@@ -3681,25 +3682,28 @@ fun CrmScreen() {
             TextButton(onClick = { showSegments = true }) { Text("MORE \u25be", fontSize = 11.sp) }
         }
 
-        LoadErrorNote("customers")
-        if(rows.isEmpty() && !custLoaded) SkeletonRows(8)
+        } }
+        item { LoadErrorNote("customers") }
+        if(rows.isEmpty() && !custLoaded) item { SkeletonRows(8) }
         if(crmMatrix && rows.isNotEmpty()) {
-            CrmMatrix(rows, now) { phone -> openPhone = phone }
+            item { CrmMatrix(rows, now) { phone -> openPhone = phone } }
         } else if(rows.isEmpty() && custLoaded) {
-            Text("No customers yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
-            Text("They appear here as soon as a bill is made with a phone number.", fontSize = 12.sp, color = Color.Gray)
+            item { Column {
+                Text("No customers yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+                Text("They appear here as soon as a bill is made with a phone number.", fontSize = 12.sp, color = Color.Gray)
+            } }
         } else if(shown.isEmpty()) {
-            Text(if(q.isNotBlank()) "Nothing matches \"" + q.trim() + "\"" else "Nobody in this segment.", fontSize = 13.sp,
-                color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+            item { Text(if(q.isNotBlank()) "Nothing matches \"" + q.trim() + "\"" else "Nobody in this segment.", fontSize = 13.sp,
+                color = Color.Gray, modifier = Modifier.padding(top = 12.dp)) }
         } else if(seg == "all" && q.isBlank()) {
             // A to Z, with the biggest spenders first inside each letter
-            shown.groupBy { if(it.name.isBlank()) "#" else it.name.trim().first().uppercase() }
+            val byLetter = shown.groupBy { if(it.name.isBlank()) "#" else it.name.trim().first().uppercase() }
                 .toList().sortedBy { it.first }
-                .forEach { (letter, people) ->
-                    Text(letter, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
-                        modifier = Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).padding(vertical = 5.dp, horizontal = 8.dp))
-                    people.sortedByDescending { it.spend }.take(120).forEach { r -> CustomerRowView(r) { openPhone = r.phone } }
-                }
+            byLetter.forEach { (letter, people) ->
+                item { Text(letter, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFFE8EDE8)).padding(vertical = 5.dp, horizontal = 8.dp)) }
+                items(people.sortedByDescending { it.spend }.take(120)) { r -> CustomerRowView(r) { openPhone = r.phone } }
+            }
         } else {
             val heading = when(seg) {
                 "due" -> "NEEDS ATTENTION  \u00b7  " + shown.size + " customer(s)  \u00b7  \u20b9" + inr(shown.sumOf { it.due })
@@ -3713,13 +3717,15 @@ fun CrmScreen() {
                 else -> ""
             }
             if(heading.isNotBlank())
-                Text(heading, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp))
-            shown.take(300).forEach { r -> CustomerRowView(r) { openPhone = r.phone } }
+                item { Text(heading, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046),
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp)) }
+            items(shown.take(300)) { r -> CustomerRowView(r) { openPhone = r.phone } }
         }
-        Text(shown.size.toString() + " of " + rows.size + " customer(s) \u00b7 tap a row for the full history",
-            fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
-        Spacer(Modifier.height(40.dp))
+        item {
+            Text(shown.size.toString() + " of " + rows.size + " customer(s) \u00b7 tap a row for the full history",
+                fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
+            Spacer(Modifier.height(40.dp))
+        }
     }
 }
 
