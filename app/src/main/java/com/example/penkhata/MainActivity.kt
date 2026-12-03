@@ -6706,9 +6706,13 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
         var backupPin by remember { mutableStateOf("") }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween) {
             listOf("business" to "Business", "team" to "Team", "security" to "Security", "backup" to "Backup").forEach { (id, label) ->
-                Button(onClick = { settingsTab = id }, modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+                // a four-tab row with the default 24dp button padding clips the longer labels,
+                // which is exactly what the launch screenshot caught
+                Button(onClick = { settingsTab = id }, modifier = Modifier.weight(1f).padding(horizontal = 1.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = if(settingsTab == id) Color(0xFF2E7D32) else Color.LightGray)) {
-                    Text(label, fontSize = 11.sp, color = if(settingsTab == id) Color.White else Color.Black, maxLines = 1)
+                    Text(label, fontSize = 11.sp, color = if(settingsTab == id) Color.White else Color.Black,
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Visible, softWrap = false)
                 }
             }
         }
