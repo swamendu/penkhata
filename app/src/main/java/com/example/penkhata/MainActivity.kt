@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.65 · invoice no"
+const val APP_VERSION = "9.66 · prefix refresh"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -4071,7 +4071,14 @@ fun InvoiceScreen(isQuote: Boolean) {
     val prefs = remember { ctx.getSharedPreferences("penkhata_data", android.content.Context.MODE_PRIVATE) }
     var offReload by remember { mutableStateOf(0) }
     val sellerState = prefs.getString("sState", "21") ?: "21"
-    var invNo by rememberSaveable { mutableStateOf(nextInvoiceNo(ctx, prefs)) }
+    // rememberSaveable kept the first number for the life of the screen, so a new invoice code in
+    // Settings never reached it. Keying it on the code makes the number follow the setting.
+    val invKey = remember {
+        val bl = loadBranches(ctx)
+        val bb = bl.firstOrNull { it.code == activeBranchCode(prefs) } ?: bl.firstOrNull()
+        (bb?.invCode ?: "") + "|" + (bb?.serialMonth ?: "") + "|" + (bb?.code ?: "")
+    }
+    var invNo by rememberSaveable(invKey) { mutableStateOf(nextInvoiceNo(ctx, prefs)) }
     val invFull = invNo.isBlank()
     var date by rememberSaveable { mutableStateOf(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())) }
     var payMode by rememberSaveable { mutableStateOf("") }; var delNote by rememberSaveable { mutableStateOf("") }
@@ -7482,7 +7489,7 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
         title = { Text("Edit outlet") },
         text = { Column {
             Row {
-                OutlinedTextField(editCode, {editCode=it}, label={Text("Code")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
+                OutlinedTextField(editCode, {editCode=it}, label={Text("Outlet code")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
                 Spacer(Modifier.width(4.dp))
                 OutlinedTextField(editSeries, {editSeries=it}, label={Text("Series")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             }
@@ -7491,7 +7498,7 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
                     label={Text("Invoice code")}, modifier=Modifier.weight(0.45f), singleLine = true,
                     supportingText = { Text("2 letters", fontSize = 9.sp) })
                 Spacer(Modifier.width(6.dp))
-                Text("Begins every bill number, e.g. " + (editInvCode.ifBlank { "MM" }) + "/2627/0412/001. It cannot change once bills are issued.",
+                Text("This, not the outlet code, begins every bill number: " + (editInvCode.ifBlank { "MM" }) + "/2627/0412/001. It cannot change once bills are issued.",
                     fontSize = 10.sp, color = Color.Gray, modifier = Modifier.weight(0.55f))
             }
             OutlinedTextField(editBName, {editBName=it}, label={Text("Outlet name")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
