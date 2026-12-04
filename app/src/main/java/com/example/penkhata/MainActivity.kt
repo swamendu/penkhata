@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.69 · P1.2-1.3"
+const val APP_VERSION = "9.70 · P1.4"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -214,6 +214,46 @@ fun installCrashLogger(ctx: Context) {
 }
 fun readCrashLog(ctx: Context): String = try { if(crashLogFile(ctx).exists()) crashLogFile(ctx).readText() else "" } catch(e: Exception) { "" }
 fun clearCrashLog(ctx: Context) { try { crashLogFile(ctx).delete() } catch(e: Exception) { } }
+
+// Section 186 of the Income-tax Act 2025. A person may not receive two lakh or more in cash for
+// one event, one transaction, or one day. The penalty is a hundred per cent of the amount and it
+// falls on the receiver, not the payer.
+//
+// It bites three ways, and only the first is obvious:
+//   (a) a person in a day      - every cash rupee from that phone number today
+//   (b) a single transaction   - one bill, however it is paid over time
+//   (c) one event or occasion  - several bills for one purchase in a short window
+//
+// This is a warning, never a block. The dealer must always be able to bill.
+const val CASH_LIMIT = 200000.0
+
+data class CashGuard(val today: Double, val thisBill: Double, val total: Double,
+                     val billsToday: Int, val level: Int)   // 0 fine, 1 approaching, 2 at or over
+
+fun cashGuardFor(ctx: Context, phone: String, thisBillCash: Double): CashGuard {
+    val p = phone.trim()
+    if(p.length < 6) return CashGuard(0.0, thisBillCash, thisBillCash, 0,
+        if(thisBillCash >= CASH_LIMIT) 2 else 0)
+    val cal = Calendar.getInstance()
+    cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+    val dayStart = cal.timeInMillis
+    var today = 0.0; var bills = 0
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT IFNULL(cash,0) FROM bills WHERE bphone = ? AND ms >= ? AND IFNULL(cancelled,0) = 0 AND IFNULL(quote,0) = 0",
+            arrayOf(p, dayStart.toString())).use { c ->
+            while(c.moveToNext()) { today += c.getDouble(0); bills++ }
+        }
+    } catch(e: Exception) { noteLoadError("cash guard", e) }
+    val total = today + thisBillCash
+    val level = when {
+        total >= CASH_LIMIT -> 2
+        total >= CASH_LIMIT * 0.9 -> 1
+        else -> 0
+    }
+    return CashGuard(today, thisBillCash, total, bills, level)
+}
 
 // ---------------------------------------------------------------- outlets and people
 // The state the goods are delivered to. Tax follows this, not the buyer's registration state:
@@ -4273,6 +4313,12 @@ fun InvoiceScreen(isQuote: Boolean) {
     // Rule 46: the place of supply decides the tax. It follows the delivery address, so a buyer
     // registered in Odisha who takes delivery in Bengal is inter-state.
     val posState = placeOfSupplyOf(bState, sellerState)
+    // Section 186: what this customer has already paid in cash today, plus this bill
+    val cashGuard by produceState(initialValue = null as CashGuard?, bPhone, cash) {
+        value = withContext(Dispatchers.IO) {
+            if(bPhone.trim().length >= 6) cashGuardFor(ctx, bPhone, cash.toDoubleOrNull() ?: 0.0) else null
+        }
+    }
     val calcBase = computeBill(items, billDisc.toDoubleOrNull() ?: 0.0, exchange.toDoubleOrNull() ?: 0.0,
         cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, posState, discountDivisor(prefs))
     // when the bill is financed, the unpaid part belongs to the lender, not to the customer
@@ -4294,6 +4340,18 @@ fun InvoiceScreen(isQuote: Boolean) {
             OutlinedTextField(date, {date=it}, label={Text("Date")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             Row { OutlinedTextField(payMode, {payMode=it}, label={Text("Pay Mode")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(delNote, {delNote=it}, label={Text("Delivery Note")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
             Text(if(autoPayMode.isBlank()) "Pay Mode fills itself from Cash / UPI / Card below" else "Pay Mode: $autoPayMode", fontSize=12.sp, color=Color(0xFF2E7D32))
+            val cg = cashGuard
+            if(cg != null && cg.level > 0) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if(cg.level == 2) "\u26a0 Cash today from this customer reaches \u20b9" + inr(cg.total) +
+                        ". Section 186 bars two lakh or more in cash for one person in a day, one transaction or one event - the penalty is that amount again. Take the rest by UPI, card or bank."
+                    else "\u26a0 Cash today from this customer is \u20b9" + inr(cg.total) +
+                        ", close to the two lakh limit in Section 186. Anything above that in cash is barred.",
+                    fontSize = 11.sp, color = if(cg.level == 2) Color.Red else Color(0xFFB26A00))
+                Text("This is a warning. The bill can still be saved - but say it out loud to the customer first.",
+                    fontSize = 10.sp, color = Color.Gray)
+            }
         }}
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

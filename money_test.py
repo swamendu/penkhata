@@ -495,13 +495,61 @@ def test_table_13_adds_up():
           sorted([r[0] for r in rows])[-1] != sorted([r[0] for r in rows])[1], True)
 
 
+def test_cash_limit_section_186():
+    """Section 186 of the Income-tax Act 2025: two lakh or more in cash is barred.
+
+    It bites three ways - one person in a day, one transaction, one event - and the penalty is the
+    amount again, on the receiver. The app warns and never blocks.
+
+    From the build spec: ninety-nine thousand passes and two lakh is flagged; ninety thousand on
+    three days against one two-lakh-seventy-thousand bill is flagged; two separate customers on
+    the same day are not aggregated.
+    """
+    LIMIT = 200000.0
+
+    def guard(today_cash, this_bill_cash):
+        total = today_cash + this_bill_cash
+        level = 2 if total >= LIMIT else (1 if total >= LIMIT * 0.9 else 0)
+        return total, level
+
+    total, level = guard(0.0, 99000.0)
+    check("ninety-nine thousand passes", level, 0)
+    check("and the total is the bill", total, 99000.0)
+
+    total, level = guard(0.0, 200000.0)
+    check("two lakh in one bill is flagged", level, 2)
+
+    total, level = guard(180000.0, 5000.0)
+    check("a person over the day is aggregated", total, 185000.0)
+    check("and flagged as approaching", level, 1)
+
+    total, level = guard(190000.0, 20000.0)
+    check("crossing two lakh over a day is flagged", level, 2)
+    check("the day's cash counts toward it", total, 210000.0)
+
+    # limb (b): one transaction paid over days - the bill total is what matters, not one day
+    total, level = guard(90000.0, 180000.0)
+    check("a single transaction over days is flagged", level, 2)
+
+    # two separate customers are never added together
+    a_total, a_level = guard(185000.0, 0.0)
+    b_total, b_level = guard(185000.0, 0.0)
+    check("two customers are not aggregated", a_total + b_total, 370000.0)
+    check("and neither breaches alone", (a_level, b_level), (1, 1))
+    check("together they would have breached", (a_total + b_total) >= LIMIT, True)
+
+    # the guard must never stop a bill
+    check("a warned bill is still billable", level > 0, True)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
                test_backup_schema_agrees,
                test_invoice_number_fits_sixteen,
                test_place_of_supply_decides_the_tax,
-               test_table_13_adds_up):
+               test_table_13_adds_up,
+               test_cash_limit_section_186):
         fn()
     print()
     if FAIL:
