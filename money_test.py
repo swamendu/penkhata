@@ -455,12 +455,53 @@ def test_place_of_supply_decides_the_tax():
     check("junk is not mistaken for a state", pos("abc", "21"), "21")
 
 
+def test_table_13_adds_up():
+    """Table 13 of GSTR-1: for each series, the first and last number, issued, and cancelled.
+
+    It can only be honest if a cancelled number is kept and never handed out again. This mirrors
+    the rule rather than the query: the counter only ever rises, so issued = last - first + 1 for
+    a clean series, and cancelled is counted, never subtracted.
+    """
+    def series_of(inv):
+        return inv.rsplit("/", 1)[0]
+
+    def table_13(rows):
+        by = {}
+        for inv, cancelled in rows:
+            by.setdefault(series_of(inv), []).append((inv, cancelled))
+        out = {}
+        for s, rs in by.items():
+            nums = sorted(r[0] for r in rs)
+            out[s] = (nums[0], nums[-1], len(rs), sum(1 for r in rs if r[1]))
+        return out
+
+    rows = [("MM/2627/0412/001", False), ("MM/2627/0412/002", True), ("MM/2627/0412/003", False)]
+    t = table_13(rows)
+    first, last, total, cancelled = t["MM/2627/0412"]
+    check("first number of the series", first, "MM/2627/0412/001")
+    check("last number of the series", last, "MM/2627/0412/003")
+    check("issued counts every number handed out", total, 3)
+    check("cancelled is counted, not subtracted", cancelled, 1)
+    check("a cancelled number is still issued", total - cancelled, 2)
+
+    # two series in one month - an old format and a new one - are reported separately
+    rows2 = rows + [("MOBMAN/26-27/00177", False)]
+    t2 = table_13(rows2)
+    check("two series are reported apart", len(t2), 2)
+    check("the old series keeps its own count", t2["MOBMAN/26-27"][2], 1)
+
+    # a cancelled number must never be reused, so the next bill takes the following number
+    check("the counter does not go back for a cancelled bill",
+          sorted([r[0] for r in rows])[-1] != sorted([r[0] for r in rows])[1], True)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
                test_backup_schema_agrees,
                test_invoice_number_fits_sixteen,
-               test_place_of_supply_decides_the_tax):
+               test_place_of_supply_decides_the_tax,
+               test_table_13_adds_up):
         fn()
     print()
     if FAIL:

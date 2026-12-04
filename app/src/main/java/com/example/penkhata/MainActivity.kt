@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.68 · P1.1"
+const val APP_VERSION = "9.69 · P1.2-1.3"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1221,6 +1221,31 @@ fun currentSerialToday(ctx: Context, prefs: android.content.SharedPreferences): 
     val bl = loadBranches(ctx)
     val bb = bl.firstOrNull { it.code == activeBranchCode(prefs) } ?: bl.firstOrNull() ?: return 1
     return if(bb.serialMonth == serialDayKey()) bb.nextSerial else 1
+}
+
+// Table 13 of GSTR-1: the documents issued in a period, series by series. It can only be produced
+// honestly if a cancelled number is kept and never handed out again.
+data class DocSeries(val series: String, val first: String, val last: String, val total: Int, val cancelled: Int)
+
+fun loadDocSeries(ctx: Context, fromMs: Long, toMs: Long): List<DocSeries> {
+    val bySeries = LinkedHashMap<String, MutableList<Pair<String, Boolean>>>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT inv, IFNULL(cancelled,0) FROM bills WHERE ms >= ? AND ms < ? AND IFNULL(quote,0) = 0 ORDER BY inv",
+            arrayOf(fromMs.toString(), toMs.toString())).use { c ->
+            while(c.moveToNext()) {
+                val inv = (c.getString(0) ?: "").trim()
+                if(inv.isBlank()) continue
+                val series = inv.substringBeforeLast('/', inv)
+                bySeries.getOrPut(series) { mutableListOf() }.add(inv to (c.getInt(1) != 0))
+            }
+        }
+    } catch(e: Exception) { noteLoadError("table 13", e) }
+    return bySeries.map { (series, rows) ->
+        val numbers = rows.map { it.first }.sorted()
+        DocSeries(series, numbers.firstOrNull() ?: "", numbers.lastOrNull() ?: "",
+            rows.size, rows.count { it.second })
+    }.sortedBy { it.series }
 }
 
 fun bumpInvoiceNo(ctx: Context, prefs: android.content.SharedPreferences) {
@@ -2918,6 +2943,9 @@ fun GstScreen() {
         value = withContext(Dispatchers.IO) { loadGstr1(ctx, monthStart, monthEnd) }
         gstLoaded = true
     }
+    val docSeries by produceState(initialValue = emptyList<DocSeries>(), monthStart) {
+        value = withContext(Dispatchers.IO) { loadDocSeries(ctx, monthStart, monthEnd) }
+    }
 
     LazyColumn(Modifier.padding(14.dp)) {
         item {
@@ -2955,6 +2983,36 @@ fun GstScreen() {
                     fontSize = 11.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 6.dp))
                 Text("A bill already filed needs a credit note, not a cancellation. That is not built yet - tell your CA.",
                     fontSize = 10.sp, color = Color.Gray)
+            }
+        }
+
+        // Table 13: the documents issued. It can only be honest because a cancelled number is
+        // kept and never handed out again.
+        if(docSeries.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(12.dp))
+                Text("TABLE 13 - DOCUMENTS ISSUED", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                Text("Every number issued this month, series by series, with the cancelled ones counted.", fontSize = 10.sp, color = Color.Gray)
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Text("SERIES", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.4f))
+                    Text("FROM", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.2f))
+                    Text("TO", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(1.2f))
+                    Text("ISSUED", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(0.7f))
+                    Text("CANC", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray, modifier = Modifier.weight(0.7f))
+                }
+                Divider()
+            }
+            items(docSeries) { d ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(d.series, fontSize = 10.sp, modifier = Modifier.weight(1.4f), maxLines = 1)
+                    Text(d.first.substringAfterLast('/'), fontSize = 10.sp, modifier = Modifier.weight(1.2f))
+                    Text(d.last.substringAfterLast('/'), fontSize = 10.sp, modifier = Modifier.weight(1.2f))
+                    Text(d.total.toString(), fontSize = 10.sp, modifier = Modifier.weight(0.7f))
+                    Text(if(d.cancelled == 0) "\u2013" else d.cancelled.toString(), fontSize = 10.sp,
+                        color = if(d.cancelled == 0) Color.Gray else Color(0xFFB26A00), modifier = Modifier.weight(0.7f))
+                }
+                Divider(color = Color(0x14000000))
             }
         }
 
@@ -7566,7 +7624,15 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
             val b0 = editBranch
             if(b0 != null && editCode.isNotBlank()) {
                 scope.launch {
-                    withContext(Dispatchers.IO) { saveBranch(ctx, b0.copy(invCode = editInvCode.uppercase().filter { it in 'A'..'Z' }.take(2), code = editCode.trim(), name = editBName.trim(), series = editSeries.trim(), gstin = editGstin.trim(), nextSerial = editNext.toIntOrNull() ?: b0.nextSerial)) }
+                    withContext(Dispatchers.IO) {
+                        // a counter may be raised to meet the paper book, never lowered: a lowered
+                        // counter hands a cancelled number to a new bill, and Table 13 stops adding up
+                        val typed = editNext.toIntOrNull() ?: b0.nextSerial
+                        val keep = if(b0.serialMonth == serialDayKey()) maxOf(typed, b0.nextSerial) else 1
+                        saveBranch(ctx, b0.copy(invCode = editInvCode.uppercase().filter { it in 'A'..'Z' }.take(2),
+                            code = editCode.trim(), name = editBName.trim(), series = editSeries.trim(),
+                            gstin = editGstin.trim(), nextSerial = keep))
+                    }
                     prefs.edit().putString("activeBranch", editCode.trim()).apply()
                     editBranch = null; onDataChanged()
                 }
