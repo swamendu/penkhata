@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.75 · P3.1"
+const val APP_VERSION = "9.76 · P3.1b"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -4536,7 +4536,7 @@ fun InvoiceScreen(isQuote: Boolean) {
                         saveTradeIn(ctx, TradeIn(0, tiImei, tiModel, exchange.toDoubleOrNull() ?: 0.0,
                             tiSeller, tiPhone, tiCond, tiDecl, System.currentTimeMillis(), 0, 0.0))
                     }
-                    tiMsg = "Trade-in recorded: " + tiModel + " for \u20b9" + inr(exchange.toDoubleOrNull() ?: 0.0)
+                    tiMsg = "Trade-in recorded and stocked as second-hand: " + tiModel + " for \u20b9" + inr(exchange.toDoubleOrNull() ?: 0.0)
                     showTradeIn = false
                 }
             }
@@ -4819,7 +4819,7 @@ fun InvoiceScreen(isQuote: Boolean) {
                     }
                 }
                 if(tiMsg.isNotBlank()) Text(tiMsg, fontSize = 10.sp, color = Color(0xFF2E7D32))
-                Text("Without a purchase document - IMEI, buyback, seller and a signed declaration - the margin claim will not hold up at assessment.",
+                Text("The phone enters stock as second-hand and margin-eligible. Without a purchase document - IMEI, buyback, seller and a signed declaration - the claim will not hold up at assessment.",
                     fontSize = 9.sp, color = Color(0xFFB26A00))
             }
             Text("Payment", fontWeight=FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
@@ -9086,13 +9086,32 @@ fun setHsnRate(ctx: Context, hsn: String, rate: Double, effectiveMs: Long, note:
 }
 
 fun saveTradeIn(ctx: Context, t: TradeIn): Long = try {
+    val w = db(ctx).writableDatabase
+    val ms = if(t.ms > 0) t.ms else System.currentTimeMillis()
     val cv = android.content.ContentValues()
     cv.put("imei", t.imei.trim()); cv.put("model", t.model.trim()); cv.put("buyback", t.buyback)
     cv.put("sellerName", t.sellerName.trim()); cv.put("sellerPhone", t.sellerPhone.trim())
     cv.put("condition", t.condition); cv.put("declaration", if(t.declaration) 1 else 0)
-    cv.put("ms", if(t.ms > 0) t.ms else System.currentTimeMillis())
-    db(ctx).writableDatabase.insertWithOnConflict("trade_ins", null, cv,
-        android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+    cv.put("ms", ms)
+    w.insertWithOnConflict("trade_ins", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+
+    // the phone enters stock as second-hand: no input credit was claimed on it, and it is marked
+    // margin-eligible so the resale is taxed on the margin alone
+    val scv = android.content.ContentValues()
+    scv.put("model", t.model.trim())
+    scv.put("imei", t.imei.trim())
+    scv.put("hsn", "8517")
+    scv.put("cost", t.buyback)
+    scv.put("mrp", 0.0)
+    scv.put("qty", 1)
+    scv.put("supplier", "TRADE-IN")
+    scv.put("addedOn", SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(ms)))
+    scv.put("brand", "")
+    scv.put("cls", "Second-hand")
+    scv.put("variant", "")
+    scv.put("marginScheme", 1)
+    w.insertWithOnConflict("stock", null, scv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+    ms
 } catch(e: Exception) { noteLoadError("trade-in", e); -1L }
 
 fun loadTradeIns(ctx: Context): List<TradeIn> {
@@ -10198,6 +10217,7 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
         healColumns(db, "schemes", listOf(
             "planNo" to "TEXT DEFAULT ''", "dealerShare" to "REAL DEFAULT 0", "needsImei" to "INTEGER DEFAULT 0",
             "noCombine" to "TEXT DEFAULT ''", "settleBy" to "TEXT DEFAULT 'Credit note'"))
+        healColumns(db, "stock", listOf("marginScheme" to "INTEGER DEFAULT 0"))
         healColumns(db, "bills", listOf("posState" to "TEXT DEFAULT ''",
             "bPan" to "TEXT DEFAULT ''", "form97" to "INTEGER DEFAULT 0"))
         healColumns(db, "branches", listOf(

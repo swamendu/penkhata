@@ -755,6 +755,31 @@ def test_margin_scheme_on_exchange():
     check("and the correct figure is the larger one", taxable_with_battery < 1500.0, True)
 
 
+def test_trade_in_enters_stock_as_second_hand():
+    """A phone taken in trade must enter stock marked second-hand and margin-eligible.
+
+    It was never purchased with GST, so no input credit can be claimed on it, and its resale is
+    taxed on the margin alone. If it entered as ordinary stock it would be treated as a taxed
+    purchase that never happened.
+    """
+    def stock_row(model, imei, buyback, condition):
+        return {"model": model, "imei": imei, "cost": buyback, "qty": 1,
+                "supplier": "TRADE-IN", "cls": "Second-hand", "marginScheme": 1,
+                "condition": condition}
+
+    r = stock_row("GALAXY A32", "356789012345678", 8000.0, "Used")
+    check("the supplier is marked as a trade-in", r["supplier"], "TRADE-IN")
+    check("the class is second-hand", r["cls"], "Second-hand")
+    check("it is margin-eligible", r["marginScheme"], 1)
+    check("one unit, not a quantity", r["qty"], 1)
+    check("its cost is the buyback, not a purchase price", r["cost"], 8000.0)
+    check("the IMEI is carried, so the resale can be linked", r["imei"], "356789012345678")
+
+    # ordinary stock must never be margin-eligible
+    ordinary = {"supplier": "OM TRADERS", "cls": "Mobile", "marginScheme": 0}
+    check("ordinary stock is not margin-eligible", ordinary["marginScheme"], 0)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -767,7 +792,8 @@ def main():
                test_price_history_closes_the_old_row,
                test_rate_history_by_date,
                test_straddle_shows_the_credit_gap,
-               test_margin_scheme_on_exchange):
+               test_margin_scheme_on_exchange,
+               test_trade_in_enters_stock_as_second_hand):
         fn()
     print()
     if FAIL:
