@@ -2273,11 +2273,9 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
             Text((detail?.inv ?: "") + "  \u00b7  \u20b9" + inr(detail?.total ?: 0.0), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text("The stock comes back, the number is voided, and the reason is kept.", fontSize = 12.sp, color = Color.Gray)
             // a bill already filed needs the other document, and the app should say which
-            try {
-                val dl = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(creditNoteDeadline(ms)))
-                Text("If this bill is already in a filed return, cancel it only with a credit note - the correction window closes on " + dl + ".",
-                    fontSize = 10.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
-            } catch(e: Exception) { }
+            val dlText = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(creditNoteDeadline(ms)))
+            Text("If this bill is already in a filed return, cancel it only with a credit note - the correction window closes on " + dlText + ".",
+                fontSize = 10.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(6.dp))
             listOf("Wrong entry", "Customer returned", "Duplicate bill", "Other").forEach { r ->
                 OutlinedButton(onClick = { reason = r }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
@@ -2285,6 +2283,16 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
                     Text(r, fontSize = 12.sp, color = if(reason == r) Color.White else Color.Black)
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = {
+                val r = reason.ifBlank { "Credit note" }
+                scope.launch {
+                    val cn = withContext(Dispatchers.IO) { createCreditNote(ctx, ms, r) }
+                    confirmCancel = false
+                    Toast.makeText(ctx, "Credit note " + cn + " issued. The bill stays; the note reverses it.", Toast.LENGTH_LONG).show()
+                    onChanged(); onClose()
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("ISSUE A CREDIT NOTE INSTEAD", fontSize = 12.sp, color = Color(0xFF1565C0)) }
         } },
         confirmButton = { TextButton(onClick = {
             if(reason.isBlank()) { Toast.makeText(ctx, "Pick a reason", Toast.LENGTH_SHORT).show(); return@TextButton }
@@ -2295,15 +2303,6 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
                 onChanged(); onClose()
             }
         }) { Text("CANCEL BILL", color = Color.Red, fontWeight = FontWeight.Bold) } },
-        neutralButton = { TextButton(onClick = {
-            val r = reason.ifBlank { "Credit note" }
-            scope.launch {
-                val cn = withContext(Dispatchers.IO) { createCreditNote(ctx, ms, r) }
-                confirmCancel = false
-                Toast.makeText(ctx, "Credit note " + cn, Toast.LENGTH_LONG).show()
-                onChanged(); onClose()
-            }
-        }) { Text("ISSUE CREDIT NOTE", color = Color(0xFF1565C0), fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("KEEP IT") } })
 
     Dialog(onDismissRequest = { onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
