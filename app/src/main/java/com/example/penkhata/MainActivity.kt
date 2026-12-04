@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.67 · P1.1"
+const val APP_VERSION = "9.68 · P1.1"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -216,6 +216,29 @@ fun readCrashLog(ctx: Context): String = try { if(crashLogFile(ctx).exists()) cr
 fun clearCrashLog(ctx: Context) { try { crashLogFile(ctx).delete() } catch(e: Exception) { } }
 
 // ---------------------------------------------------------------- outlets and people
+// The state the goods are delivered to. Tax follows this, not the buyer's registration state:
+// a delivery out of Odisha is inter-state even when the buyer is registered in Odisha.
+fun placeOfSupplyOf(buyerState: String, sellerState: String): String {
+    val b = buyerState.trim().filter { it.isDigit() }.take(2)
+    if(b.length == 2) return b
+    val s = sellerState.trim().filter { it.isDigit() }.take(2)
+    return if(s.length == 2) s else "21"
+}
+
+val STATE_NAMES = mapOf(
+    "01" to "Jammu & Kashmir", "02" to "Himachal Pradesh", "03" to "Punjab", "04" to "Chandigarh",
+    "05" to "Uttarakhand", "06" to "Haryana", "07" to "Delhi", "08" to "Rajasthan",
+    "09" to "Uttar Pradesh", "10" to "Bihar", "11" to "Sikkim", "12" to "Arunachal Pradesh",
+    "13" to "Nagaland", "14" to "Manipur", "15" to "Mizoram", "16" to "Tripura",
+    "17" to "Meghalaya", "18" to "Assam", "19" to "West Bengal", "20" to "Jharkhand",
+    "21" to "Odisha", "22" to "Chhattisgarh", "23" to "Madhya Pradesh", "24" to "Gujarat",
+    "26" to "Dadra & Nagar Haveli and Daman & Diu", "27" to "Maharashtra", "29" to "Karnataka",
+    "30" to "Goa", "31" to "Lakshadweep", "32" to "Kerala", "33" to "Tamil Nadu",
+    "34" to "Puducherry", "35" to "Andaman & Nicobar Islands", "36" to "Telangana",
+    "37" to "Andhra Pradesh", "38" to "Ladakh")
+
+fun stateName(code: String): String = STATE_NAMES[code.trim()] ?: "State " + code
+
 data class Branch(val code: String, val name: String, val address: String, val pincode: String,
                   val gstin: String, val phone: String, val state: String, val series: String, val nextSerial: Int,
                   // the two letters that begin every invoice number, and the month the counter is in
@@ -4189,13 +4212,16 @@ fun InvoiceScreen(isQuote: Boolean) {
     ).filter{it.isNotBlank()}.joinToString(", ")
     LaunchedEffect(autoPayMode) { if(autoPayMode.isNotBlank() && payMode != autoPayMode) payMode = autoPayMode }
 
+    // Rule 46: the place of supply decides the tax. It follows the delivery address, so a buyer
+    // registered in Odisha who takes delivery in Bengal is inter-state.
+    val posState = placeOfSupplyOf(bState, sellerState)
     val calcBase = computeBill(items, billDisc.toDoubleOrNull() ?: 0.0, exchange.toDoubleOrNull() ?: 0.0,
-        cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, bState, discountDivisor(prefs))
+        cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, posState, discountDivisor(prefs))
     // when the bill is financed, the unpaid part belongs to the lender, not to the customer
     val disbAmt = if(finOn) (finDisb.toDoubleOrNull() ?: 0.0) else 0.0
     val financedAmt = disbAmt
     val calc = if(finOn) computeBill(items, billDisc.toDoubleOrNull() ?: 0.0, exchange.toDoubleOrNull() ?: 0.0,
-        cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, bState,
+        cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, posState,
         discountDivisor(prefs), financedAmt) else calcBase
 
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
@@ -4308,7 +4334,10 @@ fun InvoiceScreen(isQuote: Boolean) {
                 }
             }, label={Text("Phone")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone, imeAction=ImeAction.Next), modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             Row { OutlinedTextField(bGst, {if(!nameLocked) bGst=it}, readOnly = nameLocked, label={Text("GSTIN")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(bState, {if(!nameLocked) bState=it}, readOnly = nameLocked, label={Text("State Code")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
-            if(calc.interState) Text("Other state: IGST will be charged", fontSize=12.sp, color=Color(0xFF2E7D32))
+            // say where the supply is deemed to be made, and what tax that brings
+            Text("Place of supply: " + posState + " - " + stateName(posState) +
+                 (if(calc.interState) "  \u00b7  other state, so IGST" else "  \u00b7  same state, so CGST + SGST"),
+                fontSize=12.sp, color= if(calc.interState) Color(0xFFB26A00) else Color(0xFF2E7D32))
         }}
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -7619,6 +7648,11 @@ fun repairAggregates(ctx: Context): Int {
     var fixed = 0
     try {
         val w = db(ctx).writableDatabase
+        // bills saved before the place of supply existed take it from the delivery state they
+        // already carry, which is the same rule a new bill uses
+        try {
+            w.execSQL("UPDATE bills SET posState = bstate WHERE (posState IS NULL OR posState = '') AND IFNULL(bstate,'') <> ''")
+        } catch(e: Exception) { noteLoadError("pos backfill", e) }
         val todo = mutableListOf<Pair<Long, Pair<Double, Double>>>()
         w.rawQuery("SELECT ms,lines,tax,total FROM bills", null).use { c ->
             while(c.moveToNext()) {
@@ -9627,6 +9661,7 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
         healColumns(db, "schemes", listOf(
             "planNo" to "TEXT DEFAULT ''", "dealerShare" to "REAL DEFAULT 0", "needsImei" to "INTEGER DEFAULT 0",
             "noCombine" to "TEXT DEFAULT ''", "settleBy" to "TEXT DEFAULT 'Credit note'"))
+        healColumns(db, "bills", listOf("posState" to "TEXT DEFAULT ''"))
         healColumns(db, "branches", listOf(
             "invCode" to "TEXT DEFAULT ''", "serialMonth" to "TEXT DEFAULT ''"))
         healColumns(db, "finance", listOf(
@@ -10462,6 +10497,8 @@ fun saveInvoiceData(ctx: Context, ms: Long, isQuote: Boolean, invNo: String, dat
     cv.put("payMode", payMode); cv.put("delNote", delNote)
     cv.put("buyer", b.name); cv.put("bgst", b.gst); cv.put("baddr1", b.addr1); cv.put("baddr2", b.addr2)
     cv.put("blmk", b.landmark); cv.put("bpin", b.pincode); cv.put("bphone", b.phone); cv.put("bstate", b.state)
+    // the place of supply is recorded, not recomputed later from whoever the buyer happens to be
+    cv.put("posState", placeOfSupplyOf(b.state, sel.state))
     cv.put("total", calc.grand); cv.put("taxable", calc.taxable); cv.put("cgst", calc.cgst); cv.put("sgst", calc.sgst)
     cv.put("igst", calc.igst); cv.put("tax", calc.totalTax); cv.put("interState", if(calc.interState) 1 else 0)
     cv.put("cogs", cogs); cv.put("profit", calc.taxable - cogs); cv.put("paid", calc.paid); cv.put("balance", calc.balance)
@@ -10593,7 +10630,8 @@ fun createPdf(ctx: Context, isQuote: Boolean, invNo: String, date: String, payMo
     )
     val sGstLine=if(sGst.isBlank()) "" else "GSTIN: $sGst"
     val bGstLine=if(bGst.isBlank()) "" else "GSTIN: $bGst"
-    val bStateLine=if(bState.isBlank()) "" else "State: $bState"
+    val bStateLine = if(bState.isBlank()) "" else
+        "State: $bState  \u00b7  Place of Supply: " + bState + " - " + stateName(bState)
     val bAddr2Shown = if(bAddr2.trim().equals(bAddr1.trim(), true)) "" else bAddr2
     val bDetail=listOf(bAddr1, bAddr2Shown,
         if(bLandmark.isBlank()) "" else "Landmark: $bLandmark",

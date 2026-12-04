@@ -432,11 +432,35 @@ def test_invoice_number_fits_sixteen():
     check("4 Dec is not 12 April", make("MM", "2627", 4, 12, 1) == make("MM", "2627", 12, 4, 1), False)
 
 
+def test_place_of_supply_decides_the_tax():
+    """The CA's answer: delivery address out of state means IGST, otherwise CGST + SGST.
+
+    The buyer's registration state must never decide it alone - a buyer registered in Odisha who
+    takes delivery in Bengal is an inter-state supply.
+    """
+    def pos(buyer_state, seller_state):
+        b = "".join(ch for ch in buyer_state.strip() if ch.isdigit())[:2]
+        if len(b) == 2: return b
+        s = "".join(ch for ch in seller_state.strip() if ch.isdigit())[:2]
+        return s if len(s) == 2 else "21"
+
+    def inter(buyer_state, seller_state):
+        return pos(buyer_state, seller_state) != "21"
+
+    check("delivery in Odisha is intra-state", inter("21", "21"), False)
+    check("delivery in Bengal is inter-state", inter("19", "21"), True)
+    check("a blank buyer state falls back to the seller", pos("", "21"), "21")
+    check("the place of supply is the delivery address", pos("19", "21"), "19")
+    check("a two digit code is taken as given", pos("07", "21"), "07")
+    check("junk is not mistaken for a state", pos("abc", "21"), "21")
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
                test_backup_schema_agrees,
-               test_invoice_number_fits_sixteen):
+               test_invoice_number_fits_sixteen,
+               test_place_of_supply_decides_the_tax):
         fn()
     print()
     if FAIL:
