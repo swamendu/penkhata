@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.60 · faster + honest"
+const val APP_VERSION = "9.61 · margin fixed"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -2337,8 +2337,10 @@ fun SchemeScreen() {
         value = withContext(Dispatchers.IO) { loadSchemes(ctx) }
         schemesLoaded = true
     }
+    var dropsLoaded by remember { mutableStateOf(false) }
     val drops by produceState(initialValue = emptyList<PriceDrop>(), reload) {
         value = withContext(Dispatchers.IO) { loadPriceDrops(ctx) }
+        dropsLoaded = true
     }
     var showDrop by remember { mutableStateOf(false) }
     var openBillMs by remember { mutableStateOf<Long?>(null) }
@@ -2670,7 +2672,8 @@ fun SchemeScreen() {
             }
             Divider(color = Color(0x14000000))
         }
-        if(schemes.isEmpty()) {
+        if(!schemesLoaded) LoadingRow("Reading the schemes...")
+        if(schemes.isEmpty() && schemesLoaded) {
             Text("No schemes yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
             Text("Add one when a brand announces an offer: the plan number, the period, the model codes and the payout per unit. " +
                  "The app then counts your sales against it and tells you which IMEIs still need uploading.",
@@ -2717,8 +2720,11 @@ fun MarginScreen() {
     }
     val monthLabel = remember(monthOffset) { SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date(monthStart)) }
     var marginLoaded by remember { mutableStateOf(false) }
-    val report by produceState(initialValue = MarginReport(), monthStart) {
-        value = withContext(Dispatchers.IO) { loadMargin(ctx, monthStart, monthEnd) }
+    var marginTry by remember { mutableStateOf(0) }
+    val report by produceState(initialValue = MarginReport(), monthStart, marginTry) {
+        value = withContext(Dispatchers.IO) {
+            loadWithRetry("margin", MarginReport()) { loadMargin(ctx, monthStart, monthEnd) }
+        }
         marginLoaded = true
     }
 
@@ -2727,6 +2733,8 @@ fun MarginScreen() {
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("MARGIN", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         if(!marginLoaded) LoadingRow("Reading the month...")
+        if(marginLoaded && loaderErrors["margin"] != null)
+            TextButton(onClick = { marginTry++ }, contentPadding = PaddingValues(0.dp)) { Text("TRY AGAIN", fontSize = 11.sp) }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 20.sp) }
             Text(monthLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -2982,6 +2990,7 @@ fun PriceListScreen() {
     LazyColumn(Modifier.padding(14.dp)) {
         item {
             Text("PRICE LIST", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            if(!dropsLoaded) LoadingRow("Reading the price list...")
             Text("Import the sheet a brand sends. It sets DP, MOP and the landing price for cash, card and finance on each model code.",
                 fontSize = 11.sp, color = Color.Gray)
             Spacer(Modifier.height(8.dp))
@@ -3321,12 +3330,14 @@ fun FinanceScreen() {
     var filter by rememberSaveable { mutableStateOf("PENDING") }
     var openLoan by remember { mutableStateOf<FinanceRec?>(null) }
     var openBill by remember { mutableStateOf<Long?>(null) }
+    var loadedOnce by remember { mutableStateOf(false) }
     val loans by produceState(initialValue = emptyList<FinanceRec>(), reload) {
-        value = withContext(Dispatchers.IO) { loadFinance(ctx) }
+        value = withContext(Dispatchers.IO) {
+            loadWithRetry("finance", emptyList<FinanceRec>()) { loadFinance(ctx) }
+        }
+        loadedOnce = true
     }
     val shown = if(filter == "ALL") loans else loans.filter { it.status == filter }
-    var loadedOnce by remember { mutableStateOf(false) }
-    LaunchedEffect(loans) { loadedOnce = true }
     val pending = loans.filter { it.status == "PENDING" }.sumOf { it.financed }
 
     if(openLoan != null) {
@@ -4537,6 +4548,20 @@ fun InvoiceScreen(isQuote: Boolean) {
 
 // --- SECONDARY SCREENS ---
 @Composable
+// The first load after a restore can land while the rebuild still holds the database. It threw,
+// was swallowed, and the screen stayed empty for the rest of the session. One retry, then say so.
+suspend fun <T> loadWithRetry(what: String, fallback: T, loader: suspend () -> T): T = try {
+    loader()
+} catch(e: Exception) {
+    try {
+        kotlinx.coroutines.delay(600)
+        loader()
+    } catch(e2: Exception) {
+        noteLoadError(what, e2)
+        fallback
+    }
+}
+
 fun LoadingRow(text: String) {
     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -8247,7 +8272,7 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
                 }
             }
         }
-    } catch(e: Exception) { noteLoadError("margin", e) }
+    } catch(e: Exception) { noteLoadError("margin", e); throw e }
     val out = perBrand.map { (b, v) ->
         MarginLine(b, v[0], v[1], v[2], v[3], v[4], perBill[b]?.sortedByDescending { it.ms } ?: emptyList())
     }.sortedByDescending { it.sales }
