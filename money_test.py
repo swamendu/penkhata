@@ -715,6 +715,46 @@ def test_straddle_shows_the_credit_gap():
     check("one unit carries a tenth of it", round(gap, 2), 662.08)
 
 
+def test_margin_scheme_on_exchange():
+    """A phone taken in trade is taxed on the margin alone, and only when the margin is positive.
+
+    From the build spec: buy at 8,000, sell at 9,770 - taxable margin 1,500 and GST 270. A negative
+    margin produces zero tax and never offsets another phone. A repair bill for a battery is a
+    separate purchase with its own credit, so it is not part of the margin.
+    """
+    def margin_tax(sale_inclusive, buyback_inclusive, rate=18.0):
+        margin = sale_inclusive - buyback_inclusive
+        if margin <= 0.004:
+            return 0.0, 0.0
+        taxable = margin * 100.0 / (100.0 + rate)
+        return round(taxable, 2), round(margin - taxable, 2)
+
+    taxable, tax = margin_tax(9770.0, 8000.0)
+    check("the taxable margin is 1,500", taxable, 1500.00)
+    check("the GST on it is 270", tax, 270.00)
+    check("the two add to the margin", round(taxable + tax, 2), 1770.00)
+
+    # a loss produces nothing, and does not become a credit against another phone
+    taxable, tax = margin_tax(7000.0, 8000.0)
+    check("a loss produces no taxable margin", taxable, 0.0)
+    check("and no tax", tax, 0.0)
+
+    # selling at exactly cost is not a loss and not a gain
+    taxable, tax = margin_tax(8000.0, 8000.0)
+    check("selling at cost produces nothing", (taxable, tax), (0.0, 0.0))
+
+    # a small margin still works
+    taxable, tax = margin_tax(8850.0, 8000.0)
+    check("a 850 margin gives 720.34 taxable", taxable, 720.34)
+    check("and 129.66 of tax", tax, 129.66)
+
+    # the battery is a separate purchase with its own credit, so it is not deducted from the margin.
+    # deducting it would understate the taxable margin from 1,500 to 483.05 - a real underpayment.
+    taxable_with_battery, _ = margin_tax(9770.0 - 1200.0, 8000.0)
+    check("deducting the battery understates the margin", taxable_with_battery, 483.05)
+    check("and the correct figure is the larger one", taxable_with_battery < 1500.0, True)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -726,7 +766,8 @@ def main():
                test_the_two_mandatory_gates,
                test_price_history_closes_the_old_row,
                test_rate_history_by_date,
-               test_straddle_shows_the_credit_gap):
+               test_straddle_shows_the_credit_gap,
+               test_margin_scheme_on_exchange):
         fn()
     print()
     if FAIL:

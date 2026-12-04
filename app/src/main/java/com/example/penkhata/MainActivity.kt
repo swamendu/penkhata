@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.74 · P2.3"
+const val APP_VERSION = "9.75 · P3.1"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -253,6 +253,26 @@ fun billGateProblems(taxable: Double, total: Double, buyerName: String, buyerAdd
         else if(!hasPan && form97 && pan.trim().isNotBlank()) out.add("Rule 159: the PAN does not look like a PAN (AAAAA9999A). Clear it or correct it.")
     }
     return out
+}
+
+// The margin scheme on a second-hand phone. A phone taken in trade is not a normal purchase: the
+// tax falls on the margin alone, and only when the margin is positive. A loss on one phone never
+// offsets the profit on another.
+//
+// The margin is the sale price minus the buyback price, and both carry tax inside them. A repair
+// bill for a new battery is a separate purchase with its own credit, so it is not part of this.
+data class TradeIn(val id: Long, val imei: String, val model: String, val buyback: Double,
+                   val sellerName: String, val sellerPhone: String, val condition: String,
+                   val declaration: Boolean, val ms: Long, val resaleMs: Long, val resalePrice: Double)
+
+// Returns the taxable margin and the tax on it. Both zero when the phone sold at or below cost.
+fun marginTax(saleInclusive: Double, buybackInclusive: Double, ratePct: Double = 18.0): Pair<Double, Double> {
+    val marginInclusive = saleInclusive - buybackInclusive
+    if(marginInclusive <= 0.004) return 0.0 to 0.0
+    val r = ratePct.coerceIn(0.0, 100.0)
+    val taxable = marginInclusive * 100.0 / (100.0 + r)
+    val tax = marginInclusive - taxable
+    return Math.round(taxable * 100.0) / 100.0 to Math.round(tax * 100.0) / 100.0
 }
 
 // Section 186 of the Income-tax Act 2025. A person may not receive two lakh or more in cash for
@@ -4379,6 +4399,15 @@ fun InvoiceScreen(isQuote: Boolean) {
     var iDisc by rememberSaveable { mutableStateOf("0") }
     var items by rememberSaveable(stateSaver = InvItemListSaver) { mutableStateOf(listOf<InvItem>()) }
     var billDisc by rememberSaveable { mutableStateOf("") }; var exchange by rememberSaveable { mutableStateOf("") }
+    // a phone taken in trade needs a purchase document, or the margin claim does not hold up
+    var showTradeIn by remember { mutableStateOf(false) }
+    var tiImei by remember { mutableStateOf("") }
+    var tiModel by remember { mutableStateOf("") }
+    var tiSeller by remember { mutableStateOf("") }
+    var tiPhone by remember { mutableStateOf("") }
+    var tiCond by remember { mutableStateOf("Used") }
+    var tiDecl by remember { mutableStateOf(false) }
+    var tiMsg by remember { mutableStateOf("") }
     var cash by rememberSaveable { mutableStateOf("") }; var upi by rememberSaveable { mutableStateOf("") }
     var card by rememberSaveable { mutableStateOf("") }; var finance by rememberSaveable { mutableStateOf("") }
     // finance, and the two things a payment can leave behind
@@ -4464,6 +4493,55 @@ fun InvoiceScreen(isQuote: Boolean) {
     val calc = if(finOn) computeBill(items, billDisc.toDoubleOrNull() ?: 0.0, exchange.toDoubleOrNull() ?: 0.0,
         cash.toDoubleOrNull() ?: 0.0, upi.toDoubleOrNull() ?: 0.0, card.toDoubleOrNull() ?: 0.0, sellerState, posState,
         discountDivisor(prefs), financedAmt) else calcBase
+
+    if(showTradeIn) AlertDialog(
+        onDismissRequest = { showTradeIn = false },
+        title = { Text("Record the phone taken in trade") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 440.dp)) {
+            Text("This is the purchase document. Without it the margin claim has nothing behind it.",
+                fontSize = 11.sp, color = Color.Gray)
+            OutlinedTextField(tiImei, { tiImei = it.filter { ch -> ch.isDigit() }.take(15) }, label={Text("IMEI of the old phone")},
+                modifier=Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(tiModel, { tiModel = it }, label={Text("Model")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(tiSeller, { tiSeller = it }, label={Text("Who sold it to you - name")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(tiPhone, { tiPhone = it.filter { ch -> ch.isDigit() }.take(10) }, label={Text("Their phone")},
+                modifier=Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+            Text("Condition", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                listOf("Used", "Working", "Faulty", "Dead").forEach { cnd ->
+                    val on = tiCond == cnd
+                    OutlinedButton(onClick = { tiCond = cnd }, modifier = Modifier.padding(end = 5.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if(on) Color(0xFF2E7D32) else Color.Transparent)) {
+                        Text(cnd, fontSize = 11.sp, color = if(on) Color.White else Color.Black)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = tiDecl, onCheckedChange = { tiDecl = it })
+                Text("The seller has signed a declaration that the phone is theirs to sell", fontSize = 11.sp)
+            }
+            val buy = exchange.toDoubleOrNull() ?: 0.0
+            Text("Bought for \u20b9" + inr(buy) + ". Tax falls on the margin alone when you resell it, and only if the margin is positive.",
+                fontSize = 10.sp, color = Color(0xFF465046), modifier = Modifier.padding(top = 6.dp))
+        } },
+        confirmButton = { TextButton(onClick = {
+            if(tiImei.length < 15 || tiModel.isBlank() || tiSeller.isBlank()) {
+                Toast.makeText(ctx, "The IMEI, the model and who sold it are needed", Toast.LENGTH_LONG).show()
+            } else {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        saveTradeIn(ctx, TradeIn(0, tiImei, tiModel, exchange.toDoubleOrNull() ?: 0.0,
+                            tiSeller, tiPhone, tiCond, tiDecl, System.currentTimeMillis(), 0, 0.0))
+                    }
+                    tiMsg = "Trade-in recorded: " + tiModel + " for \u20b9" + inr(exchange.toDoubleOrNull() ?: 0.0)
+                    showTradeIn = false
+                }
+            }
+        }) { Text("SAVE") } },
+        dismissButton = { TextButton(onClick = { showTradeIn = false }) { Text("CANCEL") } })
 
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -4730,6 +4808,20 @@ fun InvoiceScreen(isQuote: Boolean) {
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             Text("Charges", fontWeight=FontWeight.Bold)
             Row { OutlinedTextField(billDisc, {billDisc=it}, label={Text("Bill Discount \u20b9")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(exchange, {exchange=it}, label={Text("Exchange \u20b9")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
+            // Section 24 of the CGST Rules: tax on the margin alone, and only on a positive one
+            if((exchange.toDoubleOrNull() ?: 0.0) > 0.0) {
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Exchange \u20b9" + inr(exchange.toDoubleOrNull() ?: 0.0), fontSize = 11.sp, color = Color(0xFF465046),
+                        modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showTradeIn = true },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("RECORD TRADE-IN", fontSize = 11.sp, color = Color(0xFF2E7D32))
+                    }
+                }
+                if(tiMsg.isNotBlank()) Text(tiMsg, fontSize = 10.sp, color = Color(0xFF2E7D32))
+                Text("Without a purchase document - IMEI, buyback, seller and a signed declaration - the margin claim will not hold up at assessment.",
+                    fontSize = 9.sp, color = Color(0xFFB26A00))
+            }
             Text("Payment", fontWeight=FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
             Row { OutlinedTextField(cash, {cash=it}, label={Text("Cash \u20b9")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(upi, {upi=it}, label={Text("UPI \u20b9")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(card, {card=it}, label={Text("Card \u20b9")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -8993,6 +9085,31 @@ fun setHsnRate(ctx: Context, hsn: String, rate: Double, effectiveMs: Long, note:
     } catch(e: Exception) { noteLoadError("rate change", e); false }
 }
 
+fun saveTradeIn(ctx: Context, t: TradeIn): Long = try {
+    val cv = android.content.ContentValues()
+    cv.put("imei", t.imei.trim()); cv.put("model", t.model.trim()); cv.put("buyback", t.buyback)
+    cv.put("sellerName", t.sellerName.trim()); cv.put("sellerPhone", t.sellerPhone.trim())
+    cv.put("condition", t.condition); cv.put("declaration", if(t.declaration) 1 else 0)
+    cv.put("ms", if(t.ms > 0) t.ms else System.currentTimeMillis())
+    db(ctx).writableDatabase.insertWithOnConflict("trade_ins", null, cv,
+        android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+} catch(e: Exception) { noteLoadError("trade-in", e); -1L }
+
+fun loadTradeIns(ctx: Context): List<TradeIn> {
+    val out = mutableListOf<TradeIn>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT id,IFNULL(imei,''),IFNULL(model,''),IFNULL(buyback,0),IFNULL(sellerName,''),IFNULL(sellerPhone,'')," +
+            "IFNULL(condition,''),IFNULL(declaration,0),IFNULL(ms,0),IFNULL(resaleMs,0),IFNULL(resalePrice,0) " +
+            "FROM trade_ins ORDER BY ms DESC", null).use { c ->
+            while(c.moveToNext()) out.add(TradeIn(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
+                c.getDouble(3), c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "",
+                c.getInt(7) != 0, c.getLong(8), c.getLong(9), c.getDouble(10)))
+        }
+    } catch(e: Exception) { noteLoadError("trade-ins", e) }
+    return out
+}
+
 fun loadHsnRates(ctx: Context): List<Triple<String, Double, Long>> {
     val out = mutableListOf<Triple<String, Double, Long>>()
     try {
@@ -10164,6 +10281,13 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 id INTEGER PRIMARY KEY AUTOINCREMENT, hsn TEXT, rate REAL DEFAULT 18,
                 validFrom INTEGER DEFAULT 0, validTo INTEGER DEFAULT 0, note TEXT DEFAULT '')""")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_hsn_rate ON hsn_tax_rates(hsn, validFrom)")
+            // the purchase document behind a margin-scheme claim: without it the claim does not hold
+            safeExec(db, """CREATE TABLE IF NOT EXISTS trade_ins(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT, model TEXT, buyback REAL DEFAULT 0,
+                sellerName TEXT DEFAULT '', sellerPhone TEXT DEFAULT '', condition TEXT DEFAULT '',
+                declaration INTEGER DEFAULT 0, ms INTEGER DEFAULT 0, resaleMs INTEGER DEFAULT 0,
+                resalePrice REAL DEFAULT 0, note TEXT DEFAULT '')""")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_trade_imei ON trade_ins(imei)")
             safeExec(db, """CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
                 PRIMARY KEY(distributor, brand))""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
