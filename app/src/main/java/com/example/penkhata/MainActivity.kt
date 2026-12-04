@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.72 · P2.1"
+const val APP_VERSION = "9.73 · P2.2"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3026,6 +3026,14 @@ fun GstScreen() {
     val docSeries by produceState(initialValue = emptyList<DocSeries>(), monthStart) {
         value = withContext(Dispatchers.IO) { loadDocSeries(ctx, monthStart, monthEnd) }
     }
+    var rateHsn by remember { mutableStateOf("") }
+    var ratePct by remember { mutableStateOf("") }
+    var rateFrom by remember { mutableStateOf(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())) }
+    var rateMsg by remember { mutableStateOf("") }
+    var rateReload by remember { mutableStateOf(0) }
+    val hsnRates by produceState(initialValue = emptyList<Triple<String, Double, Long>>(), rateReload) {
+        value = withContext(Dispatchers.IO) { loadHsnRates(ctx) }
+    }
 
     LazyColumn(Modifier.padding(14.dp)) {
         item {
@@ -3124,6 +3132,53 @@ fun GstScreen() {
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
                 Text(code, fontSize = 11.sp)
                 Text(inr(taxable) + "  \u00b7  tax " + inr(tax), fontSize = 11.sp, color = Color.Gray)
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(14.dp))
+            Text("GST RATE CHANGE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            Text("A rate is a property of time. Change it here once and every bill from that date uses it - " +
+                 "no product edits, no history lost.", fontSize = 10.sp, color = Color.Gray)
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth()) {
+                OutlinedTextField(rateHsn, { rateHsn = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(8) },
+                    label={Text("HSN")}, modifier=Modifier.weight(0.5f), singleLine = true)
+                Spacer(Modifier.width(5.dp))
+                OutlinedTextField(ratePct, { ratePct = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label={Text("Rate %")}, modifier=Modifier.weight(0.4f), singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+            OutlinedTextField(rateFrom, { rateFrom = it }, label={Text("Applies from (dd-MMM-yyyy)")},
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = {
+                    val h = rateHsn.trim(); val r = ratePct.toDoubleOrNull()
+                    if(h.isBlank() || r == null) { rateMsg = "Enter an HSN code and a rate." }
+                    else {
+                        val eff = try {
+                            SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).parse(rateFrom.trim())?.time ?: System.currentTimeMillis()
+                        } catch(e: Exception) { System.currentTimeMillis() }
+                        val ok = setHsnRate(ctx, h, r, eff)
+                        rateMsg = if(ok) "HSN " + h + " is now " + r + "% from " +
+                            SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date(eff)) + "."
+                                  else "That rate could not be saved."
+                        rateReload++
+                    }
+                }) { Text("SET THE RATE", fontSize = 12.sp) }
+                Spacer(Modifier.width(8.dp))
+                Text(rateMsg, fontSize = 10.sp, color = if(rateMsg.startsWith("HSN")) Color(0xFF2E7D32) else Color.Red,
+                    modifier = Modifier.weight(1f))
+            }
+            if(hsnRates.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text("In force today", fontSize = 10.sp, color = Color.Gray)
+                hsnRates.take(12).forEach { (code, rate, _) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), Arrangement.SpaceBetween) {
+                        Text(code, fontSize = 10.sp)
+                        Text(rate.toString() + "%", fontSize = 10.sp, color = Color(0xFF465046))
+                    }
+                }
             }
         }
 
@@ -4623,8 +4678,12 @@ fun InvoiceScreen(isQuote: Boolean) {
             Row(Modifier.padding(top=5.dp)) { OutlinedTextField(iTax, {iTax=it}, label={Text("GST %")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(iDisc, {iDisc=it}, label={Text("Disc %")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
             Button(onClick={
                 if(iDesc.isNotEmpty()) {
+                    // the rate follows the HSN's history where one exists; the typed rate is the
+                    // fallback, which is what an old product without an HSN will use
+                    val typedRate = (iTax.toDoubleOrNull() ?: 18.0).coerceIn(0.0, 100.0)
+                    val lineRate = rateOn(ctx, iHsn, System.currentTimeMillis(), typedRate)
                     items = items + InvItem(iDesc, iSerial, iHsn, iQty.toDoubleOrNull() ?: 1.0, iRate.toDoubleOrNull() ?: 0.0, iUnit,
-                        (iTax.toDoubleOrNull() ?: 18.0).coerceIn(0.0, 100.0), (iDisc.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+                        lineRate, (iDisc.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
                         iBrand, iCls)
                     iDesc=""; iSerial=""; iQty="1"; iRate=""; iDisc="0"; iBrand=""; iCls=""
                 }
@@ -8826,6 +8885,53 @@ fun parsePriceList(all: List<List<String>>): PricePlan {
     return PricePlan(rows, 0, 0, noCode)
 }
 
+// The GST rate in force for an HSN on a given day. Where no history exists for that code the
+// product's own stored rate is used, because old products may carry no HSN at all.
+fun rateOn(ctx: Context, hsn: String, ms: Long, fallback: Double): Double {
+    val h = hsn.trim()
+    if(h.isBlank()) return fallback
+    return try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT rate FROM hsn_tax_rates WHERE hsn = ? AND validFrom <= ? AND (validTo = 0 OR validTo >= ?) " +
+            "ORDER BY validFrom DESC LIMIT 1", arrayOf(h, ms.toString(), ms.toString())).use { c ->
+            if(c.moveToNext()) c.getDouble(0) else fallback
+        }
+    } catch(e: Exception) { noteLoadError("rate history", e); fallback }
+}
+
+// One action instead of three hundred edits. Running it twice for the same date does not open a
+// second row: the row in force closes and a new one opens, exactly as a price import does.
+fun setHsnRate(ctx: Context, hsn: String, rate: Double, effectiveMs: Long, note: String = ""): Boolean {
+    val h = hsn.trim()
+    if(h.isBlank()) return false
+    return try {
+        val w = db(ctx).writableDatabase
+        w.beginTransaction()
+        try {
+            val close = android.content.ContentValues()
+            close.put("validTo", effectiveMs - 1)
+            w.update("hsn_tax_rates", close, "hsn = ? AND validTo = 0", arrayOf(h))
+            val cv = android.content.ContentValues()
+            cv.put("hsn", h); cv.put("rate", rate.coerceIn(0.0, 100.0))
+            cv.put("validFrom", effectiveMs); cv.put("validTo", 0L); cv.put("note", note)
+            w.insert("hsn_tax_rates", null, cv)
+            w.setTransactionSuccessful()
+            true
+        } finally { w.endTransaction() }
+    } catch(e: Exception) { noteLoadError("rate change", e); false }
+}
+
+fun loadHsnRates(ctx: Context): List<Triple<String, Double, Long>> {
+    val out = mutableListOf<Triple<String, Double, Long>>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT hsn, rate, validFrom FROM hsn_tax_rates WHERE validTo = 0 ORDER BY hsn", null).use { c ->
+            while(c.moveToNext()) out.add(Triple(c.getString(0) ?: "", c.getDouble(1), c.getLong(2)))
+        }
+    } catch(e: Exception) { noteLoadError("hsn rates", e) }
+    return out
+}
+
 // The price in force on a given day. A row with validTo 0 is still open.
 data class PriceOn(val dp: Double, val mop: Double, val cash: Double, val card: Double,
                    val finance: Double, val fromMs: Long, val found: Boolean)
@@ -9980,6 +10086,12 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 cardPrice REAL DEFAULT 0, financePrice REAL DEFAULT 0,
                 validFrom INTEGER DEFAULT 0, validTo INTEGER DEFAULT 0, source TEXT DEFAULT '')""")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_price_hist ON sku_price_history(sku, validFrom)")
+            // A GST rate is a property of time, not of a product. On 22 September 2025 air
+            // conditioners, televisions and dishwashers moved from 28% to 18% in one day.
+            safeExec(db, """CREATE TABLE IF NOT EXISTS hsn_tax_rates(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, hsn TEXT, rate REAL DEFAULT 18,
+                validFrom INTEGER DEFAULT 0, validTo INTEGER DEFAULT 0, note TEXT DEFAULT '')""")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_hsn_rate ON hsn_tax_rates(hsn, validFrom)")
             safeExec(db, """CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
                 PRIMARY KEY(distributor, brand))""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',

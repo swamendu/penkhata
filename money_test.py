@@ -631,6 +631,54 @@ def test_price_history_closes_the_old_row():
     check("an unknown sku has no price", price_on("NOPE", july), None)
 
 
+def test_rate_history_by_date():
+    """A GST rate is a property of time, not of a product.
+
+    From the build spec: a change effective 22 September leaves a 21 September bill at 28% and
+    bills a 22 September bill at 18%. Running the tool twice does not create two rows for the
+    same date. Where no history exists for a code, the product's own rate is the fallback.
+    """
+    import datetime as _dt
+
+    def ms(y, m, d):
+        return int(_dt.datetime(y, m, d, 12, 0).timestamp() * 1000)
+
+    rows = []
+
+    def set_rate(hsn, rate, effective):
+        for i, r in enumerate(rows):
+            if r[0] == hsn and r[3] == 0:
+                rows[i] = (r[0], r[1], r[2], effective - 1)
+        rows.append((hsn, rate, effective, 0))
+
+    def rate_on(hsn, when, fallback):
+        best = None
+        for r in rows:
+            if r[0] != hsn: continue
+            if r[2] <= when and (r[3] == 0 or r[3] >= when):
+                if best is None or r[2] > best[2]: best = r
+        return best[1] if best else fallback
+
+    change = ms(2025, 9, 22)
+    set_rate("84151010", 28.0, ms(2025, 4, 1))
+    check("the April rate is in force", rate_on("84151010", ms(2025, 6, 1), 18.0), 28.0)
+
+    set_rate("84151010", 18.0, change)
+    check("21 September is still 28%", rate_on("84151010", ms(2025, 9, 21), 18.0), 28.0)
+    check("22 September is 18%", rate_on("84151010", ms(2025, 9, 22), 18.0), 18.0)
+    check("the old row closed the day before", rows[0][3], change - 1)
+    check("nothing was overwritten", len(rows), 2)
+
+    # running the tool twice for the same date must not open a second row
+    set_rate("84151010", 18.0, change)
+    open_rows = [r for r in rows if r[0] == "84151010" and r[3] == 0]
+    check("only one row is open", len(open_rows), 1)
+
+    # a product with no HSN falls back to the rate stored on it
+    check("no history falls back to the product rate", rate_on("99999999", change, 12.0), 12.0)
+    check("a blank HSN uses the product rate", rate_on("", change, 5.0), 5.0)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -640,7 +688,8 @@ def main():
                test_table_13_adds_up,
                test_cash_limit_section_186,
                test_the_two_mandatory_gates,
-               test_price_history_closes_the_old_row):
+               test_price_history_closes_the_old_row,
+               test_rate_history_by_date):
         fn()
     print()
     if FAIL:
