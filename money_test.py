@@ -579,6 +579,58 @@ def test_the_two_mandatory_gates():
     check("the state code must be two digits", problems(60000, 60000, "A", "B", "2", "", "", False), ["state"])
 
 
+def test_price_history_closes_the_old_row():
+    """A price is a property of time. An import closes the row in force the day before and opens
+    a new one, so nothing is overwritten and a question about October has an answer.
+
+    From the build spec: importing a list dated first of July closes the April row on the
+    thirtieth of June; asking for the DP on a June date returns the April price; a July bill
+    uses the July price.
+    """
+    import datetime as _dt
+
+    def ms(y, m, d):
+        return int(_dt.datetime(y, m, d, 12, 0).timestamp() * 1000)
+
+    rows = []   # (sku, dp, validFrom, validTo)   validTo 0 = still open
+
+    def record(sku, dp, effective):
+        for i, r in enumerate(rows):
+            if r[0] == sku and r[3] == 0:
+                rows[i] = (r[0], r[1], r[2], effective - 1)   # close the day before
+        rows.append((sku, dp, effective, 0))
+
+    def price_on(sku, when):
+        best = None
+        for r in rows:
+            if r[0] != sku: continue
+            if r[2] <= when and (r[3] == 0 or r[3] >= when):
+                if best is None or r[2] > best[2]: best = r
+        return best[1] if best else None
+
+    april = ms(2026, 4, 1)
+    july = ms(2026, 7, 1)
+
+    record("SM-A366", 20000.0, april)
+    check("the April price is open", price_on("SM-A366", ms(2026, 5, 15)), 20000.0)
+
+    record("SM-A366", 18500.0, july)
+    check("the April row closed on 30 June", rows[0][3], july - 1)
+    check("a June date still returns the April price", price_on("SM-A366", ms(2026, 6, 15)), 20000.0)
+    check("a July bill uses the July price", price_on("SM-A366", ms(2026, 7, 15)), 18500.0)
+    check("the day before July still reads April", price_on("SM-A366", july - 2), 20000.0)
+    check("the July day itself reads July", price_on("SM-A366", july), 18500.0)
+    check("nothing was overwritten", len(rows), 2)
+
+    # importing the same list twice on the same day must not open two rows for that day
+    record("SM-A366", 18500.0, july)
+    open_rows = [r for r in rows if r[0] == "SM-A366" and r[3] == 0]
+    check("only one row is open at a time", len(open_rows), 1)
+    check("and it is the latest", open_rows[0][1], 18500.0)
+
+    check("an unknown sku has no price", price_on("NOPE", july), None)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -587,7 +639,8 @@ def main():
                test_place_of_supply_decides_the_tax,
                test_table_13_adds_up,
                test_cash_limit_section_186,
-               test_the_two_mandatory_gates):
+               test_the_two_mandatory_gates,
+               test_price_history_closes_the_old_row):
         fn()
     print()
     if FAIL:

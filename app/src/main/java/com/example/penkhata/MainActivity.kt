@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.71 · P1.5"
+const val APP_VERSION = "9.72 · P2.1"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3186,6 +3186,8 @@ fun PriceListScreen() {
     var busy by remember { mutableStateOf(false) }
     var brand by rememberSaveable { mutableStateOf("") }
     var createMissing by rememberSaveable { mutableStateOf(true) }
+    // a price list carries a date; the row it replaces must end the day before that date
+    var effDate by rememberSaveable { mutableStateOf(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())) }
     var done by remember { mutableStateOf("") }
     val brands = remember { loadBrands(ctx) }
     val priced = remember(done) { loadSkuPrices(ctx) }
@@ -3248,10 +3250,16 @@ fun PriceListScreen() {
                         Checkbox(checked = createMissing, onCheckedChange = { createMissing = it })
                         Text("Create a product for codes I do not have yet", fontSize = 11.sp)
                     }
+                    OutlinedTextField(effDate, { effDate = it }, label={Text("Prices apply from (dd-MMM-yyyy)")},
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        supportingText = { Text("The row in force closes the day before this date.", fontSize = 9.sp) })
                     Button(onClick = {
                         busy = true
                         scope.launch {
-                            val out = withContext(Dispatchers.IO) { applyPriceList(ctx, p, brand.trim().uppercase(), createMissing) }
+                            val eff = try {
+                                SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).parse(effDate.trim())?.time ?: System.currentTimeMillis()
+                            } catch(e: Exception) { System.currentTimeMillis() }
+                            val out = withContext(Dispatchers.IO) { applyPriceList(ctx, p, brand.trim().uppercase(), createMissing, eff) }
                             busy = false
                             plan = null
                             done = "Imported: " + out.matched + " updated, " + out.created + " created" +
@@ -8818,7 +8826,42 @@ fun parsePriceList(all: List<List<String>>): PricePlan {
     return PricePlan(rows, 0, 0, noCode)
 }
 
-fun applyPriceList(ctx: Context, plan: PricePlan, brand: String, createMissing: Boolean): PricePlan {
+// The price in force on a given day. A row with validTo 0 is still open.
+data class PriceOn(val dp: Double, val mop: Double, val cash: Double, val card: Double,
+                   val finance: Double, val fromMs: Long, val found: Boolean)
+
+fun priceOn(ctx: Context, sku: String, ms: Long): PriceOn {
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT dp,mop,cashPrice,cardPrice,financePrice,validFrom FROM sku_price_history " +
+            "WHERE sku = ? AND validFrom <= ? AND (validTo = 0 OR validTo >= ?) ORDER BY validFrom DESC LIMIT 1",
+            arrayOf(sku, ms.toString(), ms.toString())).use { c ->
+            if(c.moveToNext()) return PriceOn(c.getDouble(0), c.getDouble(1), c.getDouble(2),
+                c.getDouble(3), c.getDouble(4), c.getLong(5), true)
+        }
+    } catch(e: Exception) { noteLoadError("price history", e) }
+    return PriceOn(0.0, 0.0, 0.0, 0.0, 0.0, 0L, false)
+}
+
+// An import closes the row in force the day before, and opens a new one. Nothing is overwritten,
+// so a question six months later - what did this cost in October - has an answer.
+fun recordPrice(ctx: android.database.sqlite.SQLiteDatabase, sku: String, modelCode: String, brand: String,
+                dp: Double, mop: Double, cash: Double, card: Double, finance: Double,
+                effectiveMs: Long, source: String) {
+    try {
+        val close = android.content.ContentValues()
+        close.put("validTo", effectiveMs - 1)
+        ctx.update("sku_price_history", close, "sku = ? AND validTo = 0", arrayOf(sku))
+        val cv = android.content.ContentValues()
+        cv.put("sku", sku); cv.put("modelCode", modelCode); cv.put("brand", brand)
+        cv.put("dp", dp); cv.put("mop", mop); cv.put("cashPrice", cash)
+        cv.put("cardPrice", card); cv.put("financePrice", finance)
+        cv.put("validFrom", effectiveMs); cv.put("validTo", 0L); cv.put("source", source)
+        ctx.insert("sku_price_history", null, cv)
+    } catch(e: Exception) { noteLoadError("price history write", e) }
+}
+
+fun applyPriceList(ctx: Context, plan: PricePlan, brand: String, createMissing: Boolean, effectiveMs: Long = System.currentTimeMillis()): PricePlan {
     var matched = 0; var created = 0; var skipped = 0
     try {
         val dbh = db(ctx).writableDatabase
@@ -8841,8 +8884,12 @@ fun applyPriceList(ctx: Context, plan: PricePlan, brand: String, createMissing: 
                     if(r.cash > 0) cv.put("cashPrice", r.cash)
                     if(r.card > 0) cv.put("cardPrice", r.card)
                     if(r.finance > 0) cv.put("financePrice", r.finance)
-                    if(cv.size() > 0) { dbh.update("skus", cv, "sku = ?", arrayOf(sku)); matched++ }
-                    else skipped++
+                    if(cv.size() > 0) {
+                        dbh.update("skus", cv, "sku = ?", arrayOf(sku))
+                        recordPrice(dbh, sku, r.modelCode, brand, r.dp, r.mop, r.cash, r.card, r.finance,
+                            effectiveMs, "import")
+                        matched++
+                    } else skipped++
                 } else if(createMissing && r.modelCode.isNotBlank() && brand.isNotBlank()) {
                     val cv = android.content.ContentValues()
                     cv.put("sku", r.modelCode)
@@ -8860,7 +8907,12 @@ fun applyPriceList(ctx: Context, plan: PricePlan, brand: String, createMissing: 
                     cv.put("financePrice", r.finance)
                     cv.put("modelCode", r.modelCode)
                     cv.put("identType", "SERIAL")
-                    try { dbh.insertWithOnConflict("skus", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); created++ }
+                    try {
+                        dbh.insertWithOnConflict("skus", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+                        recordPrice(dbh, r.modelCode, r.modelCode, brand, r.dp, r.mop, r.cash, r.card, r.finance,
+                            effectiveMs, "import")
+                        created++
+                    }
                     catch(e: Exception) { skipped++ }
                 } else skipped++
             }
@@ -9920,6 +9972,14 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 modelId INTEGER DEFAULT 0, modelCode TEXT DEFAULT '',
                 dp REAL DEFAULT 0, mop REAL DEFAULT 0, cashPrice REAL DEFAULT 0, cardPrice REAL DEFAULT 0,
                 financePrice REAL DEFAULT 0)""")
+            // A price is a property of time, not of a product. The columns on skus stay as a cache
+            // of today's price; this table is the record of what applied on any given day.
+            safeExec(db, """CREATE TABLE IF NOT EXISTS sku_price_history(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT, modelCode TEXT, brand TEXT,
+                dp REAL DEFAULT 0, mop REAL DEFAULT 0, cashPrice REAL DEFAULT 0,
+                cardPrice REAL DEFAULT 0, financePrice REAL DEFAULT 0,
+                validFrom INTEGER DEFAULT 0, validTo INTEGER DEFAULT 0, source TEXT DEFAULT '')""")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_price_hist ON sku_price_history(sku, validFrom)")
             safeExec(db, """CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
                 PRIMARY KEY(distributor, brand))""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
