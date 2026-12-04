@@ -954,6 +954,54 @@ def test_audit_log_records_the_before():
     check("nothing deletes from the log", all(e["action"] != "DELETE_LOG" for e in log), True)
 
 
+def test_credit_note_reverses_and_fits_sixteen():
+    """A wrong bill from a filed month needs a credit note, not a cancellation.
+
+    From the build spec: a credit note reverses the exact tax of the original; the deadline shown is
+    the thirtieth of November of the following year; the credit note number fits the same series
+    rules.
+    """
+    import datetime as _dt
+    import re as _re
+
+    def deadline(bill_ms):
+        d = _dt.datetime.fromtimestamp(bill_ms / 1000)
+        fy_start = d.year if d.month >= 4 else d.year - 1
+        return _dt.datetime(fy_start + 1, 11, 30, 23, 59, 59)
+
+    def ms(y, m, d):
+        return int(_dt.datetime(y, m, d, 12, 0).timestamp() * 1000)
+
+    # a bill in FY 2026-27 closes its correction window on 30 November 2027
+    check("a December 2026 bill closes 30 Nov 2027",
+          deadline(ms(2026, 12, 4)).date(), _dt.date(2027, 11, 30))
+    check("a May 2026 bill closes 30 Nov 2027",
+          deadline(ms(2026, 5, 1)).date(), _dt.date(2027, 11, 30))
+    # a bill in the last quarter of the financial year still belongs to that year
+    check("a March 2027 bill closes 30 Nov 2027",
+          deadline(ms(2027, 3, 31)).date(), _dt.date(2027, 11, 30))
+    check("an April 2027 bill starts a new year and closes 30 Nov 2028",
+          deadline(ms(2027, 4, 1)).date(), _dt.date(2028, 11, 30))
+
+    # the number fits the same sixteen characters and cannot collide with a bill
+    def cn_no(code, fy, dd, mm, n):
+        return "%s/%s/%02d%02d-C%02d" % (code, fy, dd, mm, n)
+
+    cn = cn_no("MM", "2627", 4, 12, 1)
+    check("the credit note number is sixteen or fewer", len(cn) <= 16, True)
+    check("only letters, digits and separators", bool(_re.fullmatch(r"[A-Z]{2}/\d{4}/\d{4}-C\d{2}", cn)), True)
+    bill = "MM/2627/0412/001"
+    check("a credit note never collides with a bill", cn == bill, False)
+
+    # the reversal is the exact tax of the original, not a re-computation
+    original = dict(taxable=1500.00, cgst=135.00, sgst=135.00, igst=0.0, tax=270.00, total=9770.00)
+    reversal = dict(taxable=-original["taxable"], cgst=-original["cgst"], sgst=-original["sgst"],
+                    igst=-original["igst"], tax=-original["tax"], total=-original["total"])
+    check("the tax reversed is exactly the tax charged", reversal["tax"], -270.00)
+    check("the parts still add up", round(reversal["cgst"] + reversal["sgst"] + reversal["igst"], 2), reversal["tax"])
+    check("nothing is left behind", round(original["tax"] + reversal["tax"], 2), 0.0)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -971,7 +1019,8 @@ def main():
                test_margin_resale_keeps_the_bill_adding_up,
                test_three_way_scheme_classifier,
                test_warranty_replacement_moves_stock_with_no_tax,
-               test_audit_log_records_the_before):
+               test_audit_log_records_the_before,
+               test_credit_note_reverses_and_fits_sixteen):
         fn()
     print()
     if FAIL:

@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.80 · P4.1"
+const val APP_VERSION = "9.81 · P4.2"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "",
@@ -2272,6 +2272,12 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
         text = { Column {
             Text((detail?.inv ?: "") + "  \u00b7  \u20b9" + inr(detail?.total ?: 0.0), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text("The stock comes back, the number is voided, and the reason is kept.", fontSize = 12.sp, color = Color.Gray)
+            // a bill already filed needs the other document, and the app should say which
+            try {
+                val dl = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(creditNoteDeadline(ms)))
+                Text("If this bill is already in a filed return, cancel it only with a credit note - the correction window closes on " + dl + ".",
+                    fontSize = 10.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
+            } catch(e: Exception) { }
             Spacer(Modifier.height(6.dp))
             listOf("Wrong entry", "Customer returned", "Duplicate bill", "Other").forEach { r ->
                 OutlinedButton(onClick = { reason = r }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
@@ -2289,6 +2295,15 @@ fun BillSheet(ms: Long, onClose: () -> Unit, onChanged: () -> Unit) {
                 onChanged(); onClose()
             }
         }) { Text("CANCEL BILL", color = Color.Red, fontWeight = FontWeight.Bold) } },
+        neutralButton = { TextButton(onClick = {
+            val r = reason.ifBlank { "Credit note" }
+            scope.launch {
+                val cn = withContext(Dispatchers.IO) { createCreditNote(ctx, ms, r) }
+                confirmCancel = false
+                Toast.makeText(ctx, "Credit note " + cn, Toast.LENGTH_LONG).show()
+                onChanged(); onClose()
+            }
+        }) { Text("ISSUE CREDIT NOTE", color = Color(0xFF1565C0), fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("KEEP IT") } })
 
     Dialog(onDismissRequest = { onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -3200,6 +3215,9 @@ fun GstScreen() {
         value = withContext(Dispatchers.IO) { loadGstr1(ctx, monthStart, monthEnd) }
         gstLoaded = true
     }
+    val creditNotes by produceState(initialValue = emptyList<CreditNote>(), monthStart) {
+        value = withContext(Dispatchers.IO) { loadCreditNotes(ctx, monthStart, monthEnd) }
+    }
     val docSeries by produceState(initialValue = emptyList<DocSeries>(), monthStart) {
         value = withContext(Dispatchers.IO) { loadDocSeries(ctx, monthStart, monthEnd) }
     }
@@ -3242,6 +3260,18 @@ fun GstScreen() {
             if(g.count == 0) {
                 Text("No bills in " + monthLabel + ".", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp))
                 Text("Step back a month, or make a bill and this fills itself.", fontSize = 11.sp, color = Color.Gray)
+            }
+            if(creditNotes.isNotEmpty()) {
+                val cnTax = creditNotes.sumOf { it.tax }
+                Text("\u26a0 " + creditNotes.size + " credit note(s) this month, reversing \u20b9" + inr(cnTax) + " of tax.",
+                    fontSize = 11.sp, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 6.dp))
+                Text("These belong in GSTR-1 as a separate series, not as a cancelled bill.", fontSize = 10.sp, color = Color.Gray)
+                creditNotes.take(6).forEach { cn ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.SpaceBetween) {
+                        Text(cn.cnNo + "  \u2190  " + cn.billInv, fontSize = 10.sp)
+                        Text("\u2212\u20b9" + inr(cn.tax), fontSize = 10.sp, color = Color(0xFFB26A00))
+                    }
+                }
             }
             if(g.cancelled > 0) {
                 Text("\u26a0 " + g.cancelled + " cancelled bill(s) are left out of this return.",
@@ -8949,6 +8979,82 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
 // rules, count what qualifies, and show what is earned but not yet claimed.
 data class SchemeSlab(val fromQty: Double, val toQty: Double, val perUnit: Double)
 data class SchemeModel(val modelCode: String, val modelName: String, val perUnit: Double)
+// A wrong bill from a filed month needs a credit note, not a cancellation. Cancelling removes it
+// from the totals and leaves the return wrong; a credit note reverses it and both stay visible.
+//
+// The window runs to the thirtieth of November following that financial year.
+fun creditNoteDeadline(billMs: Long): Long {
+    val c = Calendar.getInstance().apply { timeInMillis = billMs }
+    val y = c.get(Calendar.YEAR); val m = c.get(Calendar.MONTH) + 1
+    val fyStart = if(m >= 4) y else y - 1
+    return Calendar.getInstance().apply {
+        set(Calendar.YEAR, fyStart + 1); set(Calendar.MONTH, Calendar.NOVEMBER); set(Calendar.DAY_OF_MONTH, 30)
+        set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+// Its own series inside the same sixteen characters: the hyphen before the serial marks a credit
+// note, so it can never collide with a bill number and still says which outlet issued it.
+fun nextCreditNoteNo(ctx: Context, prefs: android.content.SharedPreferences): String {
+    val branches = loadBranches(ctx)
+    val b = branches.firstOrNull { it.code == activeBranchCode(prefs) } ?: branches.firstOrNull()
+    val fy4 = fyLabel().replace("-", "")
+    val c = Calendar.getInstance()
+    val ddmm = String.format("%02d%02d", c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1)
+    val code2 = if(b != null) invoiceCodeOf(b, prefs) else "IN"
+    var n = 1
+    try {
+        db(ctx).readableDatabase.rawQuery("SELECT COUNT(*) FROM credit_notes WHERE cnNo LIKE ?",
+            arrayOf(code2 + "/" + fy4 + "/" + ddmm + "-%")).use { cur -> if(cur.moveToNext()) n = cur.getInt(0) + 1 }
+    } catch(e: Exception) { }
+    return code2 + "/" + fy4 + "/" + ddmm + "-C" + String.format("%02d", n.coerceAtMost(99))
+}
+
+data class CreditNote(val id: Long, val cnNo: String, val billInv: String, val billMs: Long,
+                      val date: String, val ms: Long, val taxable: Double, val cgst: Double,
+                      val sgst: Double, val igst: Double, val tax: Double, val total: Double,
+                      val reason: String, val who: String)
+
+// Reverses the exact tax of the original. A credit note that rounds differently from the bill it
+// corrects leaves a residue that never clears.
+fun createCreditNote(ctx: Context, billMs: Long, reason: String): String {
+    return try {
+        val o = billJson(ctx, billMs) ?: return "That bill could not be read"
+        val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
+        val inv = o.optString("inv")
+        val taxable = o.optDouble("taxable", 0.0); val cgst = o.optDouble("cgst", 0.0)
+        val sgst = o.optDouble("sgst", 0.0); val igst = o.optDouble("igst", 0.0)
+        val tax = o.optDouble("tax", 0.0); val total = o.optDouble("total", 0.0)
+        val cnNo = nextCreditNoteNo(ctx, prefs)
+        val cv = android.content.ContentValues()
+        cv.put("cnNo", cnNo); cv.put("billInv", inv); cv.put("billMs", billMs)
+        cv.put("date", SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date()))
+        cv.put("ms", System.currentTimeMillis())
+        cv.put("taxable", taxable); cv.put("cgst", cgst); cv.put("sgst", sgst); cv.put("igst", igst)
+        cv.put("tax", tax); cv.put("total", total); cv.put("reason", reason)
+        cv.put("who", activePerson(prefs) + " (" + activeRole(prefs) + ")")
+        db(ctx).writableDatabase.insert("credit_notes", null, cv)
+        audit(ctx, "CREDIT NOTE", "bills", inv, "issued", cnNo + " | " + reason)
+        cnNo
+    } catch(e: Exception) { noteLoadError("credit note", e); "The credit note could not be saved" }
+}
+
+fun loadCreditNotes(ctx: Context, fromMs: Long, toMs: Long): List<CreditNote> {
+    val out = mutableListOf<CreditNote>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT id,IFNULL(cnNo,''),IFNULL(billInv,''),IFNULL(billMs,0),IFNULL(date,''),IFNULL(ms,0)," +
+            "IFNULL(taxable,0),IFNULL(cgst,0),IFNULL(sgst,0),IFNULL(igst,0),IFNULL(tax,0),IFNULL(total,0)," +
+            "IFNULL(reason,''),IFNULL(who,'') FROM credit_notes WHERE ms >= ? AND ms < ? ORDER BY ms DESC",
+            arrayOf(fromMs.toString(), toMs.toString())).use { c ->
+            while(c.moveToNext()) out.add(CreditNote(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
+                c.getLong(3), c.getString(4) ?: "", c.getLong(5), c.getDouble(6), c.getDouble(7), c.getDouble(8),
+                c.getDouble(9), c.getDouble(10), c.getDouble(11), c.getString(12) ?: "", c.getString(13) ?: ""))
+        }
+    } catch(e: Exception) { noteLoadError("credit notes", e) }
+    return out
+}
+
 // Rule 56: every entry edited or deleted where records are kept electronically must be logged.
 // This writes; it never changes what the app does. The log cannot be edited from the app, which is
 // the only way it means anything.
@@ -10608,6 +10714,11 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 declaration INTEGER DEFAULT 0, ms INTEGER DEFAULT 0, resaleMs INTEGER DEFAULT 0,
                 resalePrice REAL DEFAULT 0, note TEXT DEFAULT '')""")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_trade_imei ON trade_ins(imei)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS credit_notes(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, cnNo TEXT DEFAULT '', billInv TEXT DEFAULT '',
+                billMs INTEGER DEFAULT 0, date TEXT DEFAULT '', ms INTEGER DEFAULT 0,
+                taxable REAL DEFAULT 0, cgst REAL DEFAULT 0, sgst REAL DEFAULT 0, igst REAL DEFAULT 0,
+                tax REAL DEFAULT 0, total REAL DEFAULT 0, reason TEXT DEFAULT '', who TEXT DEFAULT '')""")
             // Rule 56. Nothing writes to this but the audit() helper, and nothing deletes from it.
             safeExec(db, """CREATE TABLE IF NOT EXISTS audit_log(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER DEFAULT 0, who TEXT DEFAULT '',
@@ -11709,6 +11820,12 @@ fun createPdf(ctx: Context, isQuote: Boolean, invNo: String, date: String, payMo
     }
     if(Math.abs(calc.balance)>0.004) { ly+=13f; c.drawText("Balance Due: \u20b9 "+fmt(calc.balance),m+5,ly,p) }
     if(calc.exchange>0.004) { ly+=13f; c.drawText("Exchange adjusted: \u20b9 "+fmt(calc.exchange),m+5,ly,p) }
+    if(calc.marginBuyback>0.004) { ly+=13f; c.drawText("Less buyback (not taxable): \u20b9 "+fmt(calc.marginBuyback),m+5,ly,p) }
+    // the date after which this bill can only be corrected by a credit note
+    try {
+        val dl = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(creditNoteDeadline(ms)))
+        ly+=13f; c.drawText("Correction deadline: " + dl, m+5, ly, p)
+    } catch(e: Exception) { }
     // the finance strip: who lent, how much, how long, and what he pays each month
     if(isFinBill) {
         val lender = finParts[1]; val months = finParts[2]; val emi = finParts[3].toDoubleOrNull() ?: 0.0
