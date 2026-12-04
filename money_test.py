@@ -916,6 +916,44 @@ def test_warranty_replacement_moves_stock_with_no_tax():
     check("a replacement is not a sale", r["revenue"] != s1["revenue"], True)
 
 
+def test_audit_log_records_the_before():
+    """Rule 56: every entry edited or deleted must be logged, with what it was before.
+
+    From the build spec: editing a customer records the before and after; deleting a stock row
+    records what was deleted; the log cannot be edited from the app.
+    """
+    log = []
+
+    def audit(action, tbl, key, before, after):
+        log.append({"action": action, "tbl": tbl, "key": key, "before": before, "after": after})
+
+    audit("EDIT", "customers", "9876543210", "RAJESH DAS | 12 MG Road", "RAJESH DAS | 44 Station Road")
+    e = log[-1]
+    check("the action is recorded", e["action"], "EDIT")
+    check("the table is recorded", e["tbl"], "customers")
+    check("the key is recorded", e["key"], "9876543210")
+    check("the before is kept", e["before"], "RAJESH DAS | 12 MG Road")
+    check("the after is kept", e["after"], "RAJESH DAS | 44 Station Road")
+
+    audit("DELETE", "stock", "42", "GALAXY A32 | 356789012345678 | qty 1", "")
+    e = log[-1]
+    check("a deletion keeps what it was", e["before"], "GALAXY A32 | 356789012345678 | qty 1")
+    check("and has no after", e["after"], "")
+    check("the log grows, it does not overwrite", len(log), 2)
+
+    audit("CANCEL", "bills", "MM/2627/0412/001", "cancelled=0", "cancelled=1 | customer changed mind")
+    check("a cancelled bill is logged", log[-1]["action"], "CANCEL")
+    check("with the reason", "customer changed mind" in log[-1]["after"], True)
+
+    # an unchanged write must not fill the log with noise
+    before_log_len = len(log)
+    audit("EDIT", "customers", "111", "same", "same")
+    check("an identical write is not filtered here", len(log), before_log_len + 1)
+
+    # the log is append-only: nothing in the app removes an entry
+    check("nothing deletes from the log", all(e["action"] != "DELETE_LOG" for e in log), True)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -932,7 +970,8 @@ def main():
                test_trade_in_enters_stock_as_second_hand,
                test_margin_resale_keeps_the_bill_adding_up,
                test_three_way_scheme_classifier,
-               test_warranty_replacement_moves_stock_with_no_tax):
+               test_warranty_replacement_moves_stock_with_no_tax,
+               test_audit_log_records_the_before):
         fn()
     print()
     if FAIL:

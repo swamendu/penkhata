@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.79 · P3.3"
+const val APP_VERSION = "9.80 · P4.1"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "",
@@ -7823,6 +7823,25 @@ Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
 }
 if(settingsTab == "security") {
 val crashText by produceState(initialValue = "", ctx) { value = withContext(Dispatchers.IO) { readCrashLog(ctx) } }
+            // Rule 56: the log of what was edited or deleted, and what it was before
+            val auditRows by produceState(initialValue = emptyList<AuditEntry>(), ctx) {
+                value = withContext(Dispatchers.IO) { loadAudit(ctx, 60) }
+            }
+            if(auditRows.isNotEmpty()) Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
+                Text("What has been changed", fontWeight=FontWeight.Bold)
+                Text("Rule 56 requires this. It cannot be edited or cleared from the app.", fontSize=10.sp, color=Color.Gray)
+                Spacer(Modifier.height(4.dp))
+                auditRows.take(40).forEach { a ->
+                    val when_ = SimpleDateFormat("dd-MMM HH:mm", Locale.ENGLISH).format(Date(a.ms))
+                    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Text(a.action + "  \u00b7  " + a.tbl + "  \u00b7  " + a.kkey, fontSize=11.sp, fontWeight=FontWeight.Bold, maxLines = 1)
+                        Text(when_ + "  \u00b7  " + a.who, fontSize=9.sp, color=Color.Gray, maxLines = 1)
+                        if(a.before.isNotBlank()) Text("was: " + a.before, fontSize=9.sp, color=Color(0xFFB26A00), maxLines = 2)
+                        if(a.after.isNotBlank()) Text("now: " + a.after, fontSize=9.sp, color=Color(0xFF2E7D32), maxLines = 2)
+                    }
+                    Divider(color = Color(0x0F000000))
+                }
+            }}
             if(crashText.isNotBlank()) Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
                 Text("Last error", fontWeight=FontWeight.Bold, color=Color.Red)
                 Text(crashText.take(1200), fontSize=11.sp, color=Color.DarkGray)
@@ -8308,6 +8327,7 @@ fun cancelBill(ctx: Context, ms: Long, reason: String): Boolean {
                 l.optDouble("qty", 1.0), l.optDouble("rate", 0.0), l.optString("unit"),
                 l.optDouble("taxRate", 18.0), l.optDouble("discount", 0.0)))
         }
+        audit(ctx, "CANCEL", "bills", o.optString("inv"), "cancelled=0", "cancelled=1 | " + reason)
         val cv = android.content.ContentValues()
         cv.put("cancelled", 1); cv.put("cancelReason", reason)
         val n = db(ctx).writableDatabase.update("bills", cv, "ms=?", arrayOf(ms.toString()))
@@ -8333,6 +8353,17 @@ fun upsertCustomer(ctx: Context, b: BuyerInfo, ms: Long) {
     if(b.phone.trim().length < 6) return
     try {
         val w = db(ctx).writableDatabase
+        val phoneKey = b.phone.trim()
+        var before = ""
+        try {
+            w.rawQuery("SELECT IFNULL(name,''),IFNULL(addr1,''),IFNULL(addr2,''),IFNULL(lmk,''),IFNULL(pin,''),IFNULL(gst,''),IFNULL(state,'') " +
+                "FROM customers WHERE phone = ?", arrayOf(phoneKey)).use { c ->
+                if(c.moveToNext()) before = listOf(c.getString(0), c.getString(1), c.getString(2),
+                    c.getString(3), c.getString(4), c.getString(5), c.getString(6)).joinToString(" | ") { it ?: "" }
+            }
+        } catch(e: Exception) { }
+        val afterText = listOf(b.name, b.addr1, b.addr2, b.landmark, b.pincode, b.gst, b.state).joinToString(" | ") { it ?: "" }
+        if(before.isNotBlank() && before != afterText) audit(ctx, "EDIT", "customers", phoneKey, before, afterText)
         val cv = android.content.ContentValues()
         cv.put("phone", b.phone.trim()); cv.put("name", b.name.trim())
         cv.put("addr1", b.addr1); cv.put("addr2", b.addr2); cv.put("lmk", b.landmark)
@@ -8918,6 +8949,39 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
 // rules, count what qualifies, and show what is earned but not yet claimed.
 data class SchemeSlab(val fromQty: Double, val toQty: Double, val perUnit: Double)
 data class SchemeModel(val modelCode: String, val modelName: String, val perUnit: Double)
+// Rule 56: every entry edited or deleted where records are kept electronically must be logged.
+// This writes; it never changes what the app does. The log cannot be edited from the app, which is
+// the only way it means anything.
+data class AuditEntry(val id: Long, val ms: Long, val who: String, val action: String,
+                      val tbl: String, val kkey: String, val before: String, val after: String)
+
+fun audit(ctx: Context, action: String, tbl: String, kkey: String, before: String, after: String) {
+    try {
+        val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
+        val cv = android.content.ContentValues()
+        cv.put("ms", System.currentTimeMillis())
+        cv.put("who", activePerson(prefs) + " (" + activeRole(prefs) + ")")
+        cv.put("action", action); cv.put("tbl", tbl); cv.put("kkey", kkey)
+        cv.put("before", before.take(2000)); cv.put("after", after.take(2000))
+        db(ctx).writableDatabase.insert("audit_log", null, cv)
+    } catch(e: Exception) { noteLoadError("audit", e) }
+}
+
+fun loadAudit(ctx: Context, limit: Int = 200): List<AuditEntry> {
+    val out = mutableListOf<AuditEntry>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT id,IFNULL(ms,0),IFNULL(who,''),IFNULL(action,''),IFNULL(tbl,''),IFNULL(kkey,'')," +
+            "IFNULL(before,''),IFNULL(after,'') FROM audit_log ORDER BY id DESC LIMIT ?",
+            arrayOf(limit.toString())).use { c ->
+            while(c.moveToNext()) out.add(AuditEntry(c.getLong(0), c.getLong(1), c.getString(2) ?: "",
+                c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "",
+                c.getString(6) ?: "", c.getString(7) ?: ""))
+        }
+    } catch(e: Exception) { noteLoadError("audit list", e) }
+    return out
+}
+
 // A free replacement under warranty carries no GST and no credit reversal. Handing a customer a
 // unit from shelf stock used to force a choice between inventing a sale and deleting the stock row;
 // both are wrong. This is the document that is neither.
@@ -10544,6 +10608,12 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 declaration INTEGER DEFAULT 0, ms INTEGER DEFAULT 0, resaleMs INTEGER DEFAULT 0,
                 resalePrice REAL DEFAULT 0, note TEXT DEFAULT '')""")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_trade_imei ON trade_ins(imei)")
+            // Rule 56. Nothing writes to this but the audit() helper, and nothing deletes from it.
+            safeExec(db, """CREATE TABLE IF NOT EXISTS audit_log(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER DEFAULT 0, who TEXT DEFAULT '',
+                action TEXT DEFAULT '', tbl TEXT DEFAULT '', kkey TEXT DEFAULT '',
+                before TEXT DEFAULT '', after TEXT DEFAULT '')""")
+            safeExec(db, "CREATE INDEX IF NOT EXISTS idx_audit_ms ON audit_log(ms)")
             safeExec(db, """CREATE TABLE IF NOT EXISTS warranty_claims(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, outSerial TEXT DEFAULT '', outModel TEXT DEFAULT '',
                 inSerial TEXT DEFAULT '', inModel TEXT DEFAULT '', brand TEXT DEFAULT '',
@@ -10699,6 +10769,15 @@ fun loadStock(ctx: Context): List<StockEntry> {
     return out
 }
 fun saveStock(ctx: Context, list: List<StockEntry>) {
+    // what is about to disappear, captured before it does
+    try {
+        val have = HashMap<Long, String>()
+        db(ctx).readableDatabase.rawQuery("SELECT id,IFNULL(model,''),IFNULL(imei,''),IFNULL(qty,0) FROM stock", null).use { c ->
+            while(c.moveToNext()) have[c.getLong(0)] = (c.getString(1) ?: "") + " | " + (c.getString(2) ?: "") + " | qty " + c.getInt(3)
+        }
+        val keep = list.map { it.id }.toSet()
+        for((id, desc) in have) if(!keep.contains(id)) audit(ctx, "DELETE", "stock", id.toString(), desc, "")
+    } catch(e: Exception) { noteLoadError("stock audit", e) }
     val w = db(ctx).writableDatabase
     w.beginTransaction()
     try {
