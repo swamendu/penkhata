@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.61 · margin fixed"
+const val APP_VERSION = "9.62 · dealerShare"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -8219,13 +8219,26 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
     var bills = 0; var noCost = 0; var awaiting = 0.0
     try {
         val schemeByBill = HashMap<Long, Pair<Double, Double>>()
-        db(ctx).readableDatabase.rawQuery(
-            "SELECT c.billMs, IFNULL(SUM(c.amount),0), IFNULL(SUM(c.qty * IFNULL(s.dealerShare,0)),0) " +
-            "FROM scheme_claims c JOIN schemes s ON s.id = c.schemeId GROUP BY c.billMs", null).use { c ->
-            while(c.moveToNext()) schemeByBill[c.getLong(0)] = c.getDouble(1) to c.getDouble(2)
-        }
+        // a scheme table missing a column must not blank the whole margin - it costs only the
+        // scheme figures, which is what happened when s.dealerShare was absent
+        // an install whose schemes table predates this column cannot heal itself if the open-time
+        // migration never ran, so make sure of it here, where it is about to be read
+        try {
+            var hasShare = false
+            db(ctx).readableDatabase.rawQuery("PRAGMA table_info(schemes)", null).use { c ->
+                while(c.moveToNext()) if((c.getString(1) ?: "") == "dealerShare") hasShare = true
+            }
+            if(!hasShare) db(ctx).writableDatabase.execSQL("ALTER TABLE schemes ADD COLUMN dealerShare REAL DEFAULT 0")
+        } catch(e: Exception) { noteLoadError("margin heal", e) }
+        try {
+            db(ctx).readableDatabase.rawQuery(
+                "SELECT c.billMs, IFNULL(SUM(c.amount),0), IFNULL(SUM(c.qty * IFNULL(s.dealerShare,0)),0) " +
+                "FROM scheme_claims c JOIN schemes s ON s.id = c.schemeId GROUP BY c.billMs", null).use { c ->
+                while(c.moveToNext()) schemeByBill[c.getLong(0)] = c.getDouble(1) to c.getDouble(2)
+            }
+        } catch(e: Exception) { noteLoadError("margin scheme", e) }
         val subsidyByBill = HashMap<Long, Double>()
-        db(ctx).readableDatabase.rawQuery(
+        try { db(ctx).readableDatabase.rawQuery(
             "SELECT ms, IFNULL(financed,0), IFNULL(receivedAmt,0), IFNULL(status,'PENDING') FROM finance", null).use { c ->
             while(c.moveToNext()) {
                 val fin = c.getDouble(1); val rec = c.getDouble(2)
@@ -8233,7 +8246,7 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
                     if(fin - rec > 0.5) subsidyByBill[c.getLong(0)] = fin - rec
                 } else awaiting += fin
             }
-        }
+        } } catch(e: Exception) { noteLoadError("margin finance", e) }
         db(ctx).readableDatabase.rawQuery(
             "SELECT ms, IFNULL(total,0), IFNULL(cogs,0), IFNULL(lines,''), IFNULL(inv,''), IFNULL(date,'') FROM bills " +
             "WHERE ms >= ? AND ms < ? AND IFNULL(quote,0) = 0 AND IFNULL(cancelled,0) = 0",
@@ -9531,7 +9544,7 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             for((name, type) in columns) {
                 if(!have.contains(name)) db.execSQL("ALTER TABLE $table ADD COLUMN $name $type")
             }
-        } catch(e: Exception) { }
+        } catch(e: Exception) { noteLoadError("heal " + table, e) }
     }
     override fun onOpen(db: android.database.sqlite.SQLiteDatabase) {
         super.onOpen(db)
@@ -9612,7 +9625,9 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 brand TEXT DEFAULT '', kind TEXT DEFAULT 'SLAB', scope TEXT DEFAULT '', fromMs INTEGER DEFAULT 0,
                 toMs INTEGER DEFAULT 0, perUnit REAL DEFAULT 0, targetQty REAL DEFAULT 0, targetAmt REAL DEFAULT 0,
                 companyShare REAL DEFAULT 0, claimByMs INTEGER DEFAULT 0, claimedAmt REAL DEFAULT 0,
-                status TEXT DEFAULT 'OPEN', note TEXT DEFAULT '')""")
+                status TEXT DEFAULT 'OPEN', note TEXT DEFAULT '',
+                planNo TEXT DEFAULT '', dealerShare REAL DEFAULT 0, needsImei INTEGER DEFAULT 0,
+                noCombine TEXT DEFAULT '', settleBy TEXT DEFAULT 'Credit note')""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_slabs(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, fromQty REAL DEFAULT 0, toQty REAL DEFAULT 0, perUnit REAL DEFAULT 0)""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_models(id INTEGER PRIMARY KEY AUTOINCREMENT,
