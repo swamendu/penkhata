@@ -2990,7 +2990,6 @@ fun PriceListScreen() {
     LazyColumn(Modifier.padding(14.dp)) {
         item {
             Text("PRICE LIST", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            if(!dropsLoaded) LoadingRow("Reading the price list...")
             Text("Import the sheet a brand sends. It sets DP, MOP and the landing price for cash, card and finance on each model code.",
                 fontSize = 11.sp, color = Color.Gray)
             Spacer(Modifier.height(8.dp))
@@ -4547,7 +4546,6 @@ fun InvoiceScreen(isQuote: Boolean) {
 }
 
 // --- SECONDARY SCREENS ---
-@Composable
 // The first load after a restore can land while the rebuild still holds the database. It threw,
 // was swallowed, and the screen stayed empty for the rest of the session. One retry, then say so.
 suspend fun <T> loadWithRetry(what: String, fallback: T, loader: suspend () -> T): T = try {
@@ -4562,6 +4560,7 @@ suspend fun <T> loadWithRetry(what: String, fallback: T, loader: suspend () -> T
     }
 }
 
+@Composable
 fun LoadingRow(text: String) {
     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
