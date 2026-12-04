@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.59 · restore bar + FY"
+const val APP_VERSION = "9.60 · faster + honest"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1255,10 +1255,16 @@ val restoreProgress = androidx.compose.runtime.mutableStateOf(RestoreProgress(""
 private var restoreDoneRows = 0
 private var restoreTotalRows = 1
 
+// Rows are 85% of the work; the customer rebuild and the totals check are the rest. Without this
+// the bar reached 100% and then sat there for twenty seconds while the rebuild ran.
 fun restoreBegin(step: String, total: Int) {
     restoreDoneRows = 0
     restoreTotalRows = if(total < 1) 1 else total
     restoreProgress.value = RestoreProgress(step, 0, restoreTotalRows, true)
+}
+fun restorePhase(label: String, rowsDone: Int) {
+    restoreDoneRows = rowsDone
+    restoreProgress.value = RestoreProgress(label, rowsDone, restoreTotalRows, true)
 }
 fun restoreStep(step: String) {
     restoreProgress.value = RestoreProgress(step, restoreDoneRows, restoreTotalRows, true)
@@ -1267,7 +1273,9 @@ fun restoreTick(n: Int = 1) {
     restoreDoneRows += n
     // publishing every row would cost more than the insert it reports
     if(restoreDoneRows % 25 == 0 || restoreDoneRows >= restoreTotalRows)
-        restoreProgress.value = RestoreProgress(restoreProgress.value.step, restoreDoneRows, restoreTotalRows, true)
+        // the fraction is done/total, so rows are scaled down to leave the last 15% for the rebuild
+        restoreProgress.value = RestoreProgress(restoreProgress.value.step,
+            restoreDoneRows * 85 / 100, restoreTotalRows, true)
 }
 fun restoreEnd() { restoreProgress.value = RestoreProgress("", 0, 0, false) }
 
@@ -2166,8 +2174,10 @@ fun SalesReportScreen() {
         }.timeInMillis
     }
     val monthLabel = remember(monthOffset) { SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date(monthStart)) }
+    var salesLoaded by remember { mutableStateOf(false) }
     val rows by produceState(initialValue = emptyList<SaleRow>(), monthStart) {
         value = withContext(Dispatchers.IO) { loadSalesRows(ctx, monthStart, monthEnd) }
+        salesLoaded = true
     }
     // the summary is rebuilt the first time the screen finds it empty, then read in its place
     val dayRows by produceState(initialValue = emptyList<DayBrand>(), monthStart) {
@@ -2189,6 +2199,7 @@ fun SalesReportScreen() {
     LazyColumn(Modifier.padding(14.dp)) {
         item {
         Text("SALES REPORT", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        if(!salesLoaded) LoadingRow("Reading the month...")
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 20.sp) }
             Text(monthLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -2321,8 +2332,10 @@ fun SchemeScreen() {
     var reload by remember { mutableStateOf(0) }
     var editing by remember { mutableStateOf<Scheme?>(null) }
     var showForm by remember { mutableStateOf(false) }
+    var schemesLoaded by remember { mutableStateOf(false) }
     val schemes by produceState(initialValue = emptyList<Scheme>(), reload) {
         value = withContext(Dispatchers.IO) { loadSchemes(ctx) }
+        schemesLoaded = true
     }
     val drops by produceState(initialValue = emptyList<PriceDrop>(), reload) {
         value = withContext(Dispatchers.IO) { loadPriceDrops(ctx) }
@@ -2703,14 +2716,17 @@ fun MarginScreen() {
         }.timeInMillis
     }
     val monthLabel = remember(monthOffset) { SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date(monthStart)) }
+    var marginLoaded by remember { mutableStateOf(false) }
     val report by produceState(initialValue = MarginReport(), monthStart) {
         value = withContext(Dispatchers.IO) { loadMargin(ctx, monthStart, monthEnd) }
+        marginLoaded = true
     }
 
     if(openBill != null) BillSheet(openBill!!, onClose = { openBill = null }, onChanged = { })
 
     Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
         Text("MARGIN", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        if(!marginLoaded) LoadingRow("Reading the month...")
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 20.sp) }
             Text(monthLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -2797,7 +2813,10 @@ fun MarginScreen() {
             }
             Divider(color = Color(0x14000000))
         }
-        if(report.lines.isEmpty()) Text("No bills in " + monthLabel + ". Step back a month, or make a bill and this fills itself.", fontSize = 13.sp, color = Color.Gray,
+        LoadErrorNote("margin")
+        if(report.lines.isEmpty()) Text(
+            if(report.bills > 0) report.bills.toString() + " bill(s) in " + monthLabel + " but no line details on them - they were saved by an older version, or the file carried none."
+            else "No bills in " + monthLabel + ". Step back a month, or make a bill and this fills itself.", fontSize = 13.sp, color = Color.Gray,
             modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(40.dp))
     }
@@ -2821,13 +2840,16 @@ fun GstScreen() {
         }.timeInMillis
     }
     val monthLabel = remember(monthOffset) { SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date(monthStart)) }
+    var gstLoaded by remember { mutableStateOf(false) }
     val g by produceState(initialValue = Gstr1(), monthStart) {
         value = withContext(Dispatchers.IO) { loadGstr1(ctx, monthStart, monthEnd) }
+        gstLoaded = true
     }
 
     LazyColumn(Modifier.padding(14.dp)) {
         item {
             Text("GST RETURNS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            if(!gstLoaded) LoadingRow("Building the return...")
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { monthOffset -= 1 }) { Text("\u2039", fontSize = 20.sp) }
                 Text(monthLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -3054,8 +3076,10 @@ fun SupplierPayScreen() {
     val scope = rememberCoroutineScope()
     var reload by remember { mutableStateOf(0) }
     var paying by remember { mutableStateOf<SupplierDue?>(null) }
+    var duesLoaded by remember { mutableStateOf(false) }
     val dues by produceState(initialValue = emptyList<SupplierDue>(), reload) {
         value = withContext(Dispatchers.IO) { loadSupplierDues(ctx) }
+        duesLoaded = true
     }
     val totalDue = dues.sumOf { it.outstanding }
 
@@ -3129,6 +3153,7 @@ fun SupplierPayScreen() {
     LazyColumn(Modifier.padding(14.dp)) {
         item {
             Text("SUPPLIER PAYMENTS", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            if(!duesLoaded) LoadingRow("Reading the challans...")
             Text("\u20b9" + inr(totalDue) + " owed to " + dues.count { it.outstanding > 0.5 } + " distributor(s)",
                 fontSize = 12.sp, color = if(totalDue > 0.5) Color.Red else Color.Gray)
             Spacer(Modifier.height(8.dp))
@@ -3594,7 +3619,7 @@ fun CrmScreen() {
     var custLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(rows) { if(rows.isNotEmpty()) custLoaded = true }
     var q by rememberSaveable { mutableStateOf("") }
-    var seg by rememberSaveable { mutableStateOf("due") }
+    var seg by rememberSaveable { mutableStateOf("all") }
     var summary by rememberSaveable { mutableStateOf(prefBool(prefs, "crmSummary", false)) }
     var crmMatrix by rememberSaveable { mutableStateOf(false) }
     var showSegments by remember { mutableStateOf(false) }
@@ -3704,7 +3729,7 @@ fun CrmScreen() {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 CrmTile("Customers", rows.size.toString(), Color(0xFF1A1A1A), Modifier.weight(1f))
                 Spacer(Modifier.width(6.dp))
-                CrmTile("To collect", "\u20b9" + inr(toCollect), if(toCollect > 0.5) Color.Red else Color.Gray, Modifier.weight(1f))
+                CrmTile("New this month", newCount.toString(), Color(0xFF1565C0), Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 CrmTile("Repeat buyers", repeatCount.toString(), Color(0xFF2E7D32), Modifier.weight(1f))
@@ -3722,7 +3747,7 @@ fun CrmScreen() {
             title = { Text("Show customers") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 listOf(
-                    Triple("due", "Due", dueCount.toString() + " - owes money, biggest first"),
+                    Triple("top", "Top", "spend this financial year"),
                     Triple("top", "Top", "spend this financial year"),
                     Triple("repeat", "Repeat", repeatCount.toString() + " - more than one bill"),
                     Triple("new", "New", newCount.toString() + " - first purchase this month"),
@@ -3747,7 +3772,7 @@ fun CrmScreen() {
             confirmButton = { TextButton(onClick = { showSegments = false }) { Text("CLOSE") } })
 
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("due" to ("Due " + dueCount), "top" to "Top", "all" to "All").forEach { (id, label) ->
+            listOf("top" to "Top", "all" to "All").forEach { (id, label) ->
                 val on = seg == id
                 OutlinedButton(onClick = { seg = id }, modifier = Modifier.padding(end = 6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
@@ -3772,8 +3797,10 @@ fun CrmScreen() {
 
         } }
         item { LoadErrorNote("customers") }
-        if(rows.isEmpty() && !custLoaded) item { SkeletonRows(8) }
-        if(crmMatrix && rows.isNotEmpty()) {
+        if(rows.isEmpty() && !custLoaded) {
+            // still reading: the skeleton stands alone, and no empty state is claimed until we know
+            item { SkeletonRows(8) }
+        } else if(crmMatrix && rows.isNotEmpty()) {
             item { CrmMatrix(rows, now) { phone -> openPhone = phone } }
         } else if(rows.isEmpty() && custLoaded) {
             item { Column {
@@ -7677,28 +7704,21 @@ fun rebuildCustomersFromBills(ctx: Context): Int {
         var seen = 0
         w.beginTransaction()
         try {
-            w.rawQuery("SELECT ms, buyer, bphone, baddr1, baddr2, blmk, bpin, bgst, bstate FROM bills ORDER BY ms", null).use { c ->
-                while(c.moveToNext()) {
-                    val phone = (c.getString(2) ?: "").trim()
-                    if(phone.length < 6) continue
-                    val cv = android.content.ContentValues()
-                    cv.put("phone", phone)
-                    cv.put("name", (c.getString(1) ?: "").trim())
-                    cv.put("addr1", c.getString(3) ?: ""); cv.put("addr2", c.getString(4) ?: "")
-                    cv.put("lmk", c.getString(5) ?: ""); cv.put("pin", c.getString(6) ?: "")
-                    cv.put("gst", c.getString(7) ?: ""); cv.put("state", c.getString(8) ?: "")
-                    cv.put("firstMs", c.getLong(0)); cv.put("lastMs", c.getLong(0)); cv.put("bills", 1)
-                    w.insertWithOnConflict("customers", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
-                    seen++
-                }
-            }
+            // One statement, not one per bill. On a five thousand bill restore the row-by-row
+            // version took twenty seconds, and it was all in this loop.
+            // ORDER BY ms keeps the earliest bill first, so the name that sticks is the first one.
+            w.execSQL("""INSERT OR IGNORE INTO customers(phone,name,addr1,addr2,lmk,pin,gst,state,firstMs,lastMs,bills)
+                SELECT TRIM(bphone), TRIM(buyer), IFNULL(baddr1,''), IFNULL(baddr2,''), IFNULL(blmk,''),
+                       IFNULL(bpin,''), IFNULL(bgst,''), IFNULL(bstate,''), ms, ms, 1
+                FROM bills WHERE LENGTH(TRIM(IFNULL(bphone,''))) >= 6 ORDER BY ms""")
+            seen = countRows(ctx, "customers")
             // the counters come from the bills, so a rebuilt row is right even if the bill was
             // restored long after the customer row was first written
             w.execSQL("""UPDATE customers SET
-                firstMs = (SELECT MIN(ms) FROM bills WHERE TRIM(bills.bphone) = customers.phone),
-                lastMs  = (SELECT MAX(ms) FROM bills WHERE TRIM(bills.bphone) = customers.phone),
-                bills   = (SELECT COUNT(*) FROM bills WHERE TRIM(bills.bphone) = customers.phone)
-                WHERE EXISTS (SELECT 1 FROM bills WHERE TRIM(bills.bphone) = customers.phone)""")
+                firstMs = (SELECT MIN(ms) FROM bills WHERE bills.bphone = customers.phone),
+                lastMs  = (SELECT MAX(ms) FROM bills WHERE bills.bphone = customers.phone),
+                bills   = (SELECT COUNT(*) FROM bills WHERE bills.bphone = customers.phone)
+                WHERE EXISTS (SELECT 1 FROM bills WHERE bills.bphone = customers.phone)""")
             w.setTransactionSuccessful()
         } finally { w.endTransaction() }
         seen
@@ -8227,7 +8247,7 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
                 }
             }
         }
-    } catch(e: Exception) { }
+    } catch(e: Exception) { noteLoadError("margin", e) }
     val out = perBrand.map { (b, v) ->
         MarginLine(b, v[0], v[1], v[2], v[3], v[4], perBill[b]?.sortedByDescending { it.ms } ?: emptyList())
     }.sortedByDescending { it.sales }
@@ -9104,7 +9124,7 @@ fun loadCustomerRows(ctx: Context): List<CustomerRow> {
                    MAX(CASE WHEN IFNULL(b.finance,'') <> '' THEN 1 ELSE 0 END),
                    IFNULL(SUM(CASE WHEN b.ms >= ? THEN b.total ELSE 0 END), 0)
             FROM customers c
-            LEFT JOIN bills b ON TRIM(b.bphone) = c.phone AND IFNULL(b.cancelled,0) = 0 AND IFNULL(b.quote,0) = 0
+            LEFT JOIN bills b ON b.bphone = c.phone AND IFNULL(b.cancelled,0) = 0 AND IFNULL(b.quote,0) = 0
             GROUP BY c.phone
             ORDER BY IFNULL(MAX(b.ms), c.lastMs) DESC
         """.trimIndent(), arrayOf(fyStart.toString())).use { c ->
@@ -9534,6 +9554,12 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             // not on the column, is what turns that join into a lookup instead of a scan of every
             // bill for every customer. SQLite has supported expression indexes since 3.9.
             try { safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_phone ON bills(TRIM(bphone))") } catch(e: Exception) { }
+            // TRIM() in a join defeats an index. Normalise the column once, then index it plainly:
+            // the customer list went from twenty-five seconds to instant on five thousand bills.
+            try {
+                safeExec(db, "UPDATE bills SET bphone = TRIM(bphone) WHERE bphone IS NOT NULL AND bphone <> TRIM(bphone)")
+                safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_phone_plain ON bills(bphone)")
+            } catch(e: Exception) { }
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_bills_inv ON bills(inv)")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_model ON stock(model)")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_stock_imei ON stock(imei)")
@@ -10273,12 +10299,12 @@ fun restoreJson(ctx: Context, text: String): String {
         w.endTransaction()
     }
     // a backup made before the master existed has no customers: the bills still know them
-    restoreStep("Rebuilding customers from the bills")
+    restorePhase("Rebuilding customers from the bills", (restoreTotalRows * 88) / 100)
     val rebuilt = rebuildCustomersFromBills(ctx)
     // the restored master may still carry "GALAXY A56 5G 12/256" as one name
     prefs.edit().putBoolean("variantSplitDone", false).apply()
     // backups made before 3.6.2 carry no tax columns; rebuild them from the lines
-    restoreStep("Checking the totals")
+    restorePhase("Checking the totals", (restoreTotalRows * 96) / 100)
     val repaired = try { repairAggregates(ctx) } catch(e: Exception) { 0 }
     restoreEnd()
     return "Restored $settingsCount settings, $inv invoices, $led ledger entries, $exp expenses, $st stock lines." +
