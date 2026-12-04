@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.58 · lazy customers"
+const val APP_VERSION = "9.59 · restore bar + FY"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1245,6 +1245,59 @@ fun TypeScale(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+// ---------------------------------------------------------------- restore progress
+// A 5,000 bill restore used to look like a freeze, because nothing moved on screen for a minute.
+// Every phase now reports, and the bar is a real fraction: the file says how many rows it holds
+// before the first one is written.
+data class RestoreProgress(val step: String, val done: Int, val total: Int, val running: Boolean)
+
+val restoreProgress = androidx.compose.runtime.mutableStateOf(RestoreProgress("", 0, 0, false))
+private var restoreDoneRows = 0
+private var restoreTotalRows = 1
+
+fun restoreBegin(step: String, total: Int) {
+    restoreDoneRows = 0
+    restoreTotalRows = if(total < 1) 1 else total
+    restoreProgress.value = RestoreProgress(step, 0, restoreTotalRows, true)
+}
+fun restoreStep(step: String) {
+    restoreProgress.value = RestoreProgress(step, restoreDoneRows, restoreTotalRows, true)
+}
+fun restoreTick(n: Int = 1) {
+    restoreDoneRows += n
+    // publishing every row would cost more than the insert it reports
+    if(restoreDoneRows % 25 == 0 || restoreDoneRows >= restoreTotalRows)
+        restoreProgress.value = RestoreProgress(restoreProgress.value.step, restoreDoneRows, restoreTotalRows, true)
+}
+fun restoreEnd() { restoreProgress.value = RestoreProgress("", 0, 0, false) }
+
+// A restore cannot be half done: a shop with some of its bills is worse than one with none.
+@Composable
+fun RestoreOverlay() {
+    val p = restoreProgress.value
+    if(!p.running) return
+    val frac = if(p.total <= 0) 0f else (p.done.toFloat() / p.total).coerceIn(0f, 1f)
+    Box(Modifier.fillMaxSize().background(Color(0xCC000000)), contentAlignment = Alignment.Center) {
+        Card(Modifier.fillMaxWidth(0.86f)) { Column(Modifier.padding(18.dp)) {
+            Text("Restoring", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(p.step, fontSize = 12.sp, color = Color.Gray)
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(progress = frac, modifier = Modifier.fillMaxWidth().height(10.dp),
+                color = Color(0xFF2E7D32), trackColor = Color(0xFFE8EDE8))
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                Text(if(p.total > 1) p.done.toString() + " of " + p.total else "", fontSize = 11.sp, color = Color.Gray)
+                Text((frac * 100).toInt().toString() + "%", fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    color = Color(0xFF2E7D32))
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Do not close the app. A half-restored shop is worse than an empty one.",
+                fontSize = 11.sp, color = Color(0xFFB26A00))
+        } }
+    }
+}
+
 // ---------------------------------------------------------------- when a load fails, say so
 // Every screen here reads the database inside a try/catch, because one bad row must not crash the
 // app. The cost is that a query which fails looks exactly like a table with no rows - which is how
@@ -1591,6 +1644,7 @@ fun MainAppScreen() {
             onPinSave = { new -> storePin(prefs, new); hasPinState = hasPin(prefs) }, startTab = settingsStart)
             }}}
         }
+        RestoreOverlay()
         if(menuOpen) Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable { menuOpen = false }) {
             Card(Modifier.fillMaxWidth(0.8f).fillMaxHeight().background(Color.White)) { Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -1638,7 +1692,10 @@ fun BillsScreen() {
     var q by rememberSaveable { mutableStateOf("") }
     var includeCancelled by rememberSaveable { mutableStateOf(false) }
     var includeQuotes by rememberSaveable { mutableStateOf(false) }
-    var period by rememberSaveable { mutableStateOf("all") }
+    // the year, not all time: a shop with years of history should open on the year it is in
+    var period by rememberSaveable { mutableStateOf("fy") }
+    val prefs = remember { ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE) }
+    var showFy by remember { mutableStateOf(false) }
     var fromTxt by rememberSaveable { mutableStateOf("") }
     var toTxt by rememberSaveable { mutableStateOf("") }
     var openMonth by remember { mutableStateOf<BillBucket?>(null) }
@@ -1670,7 +1727,7 @@ fun BillsScreen() {
             "last" -> startOfMonth(-1) to startOfMonth(0)
             "fy" -> {
                 val y = cal.get(Calendar.YEAR)
-                val fyStartYear = if(cal.get(Calendar.MONTH) + 1 >= 4) y else y - 1
+                val fyStartYear = (activeFy(prefs).take(2).toIntOrNull()?.plus(2000)) ?: (if(cal.get(Calendar.MONTH) + 1 >= 4) y else y - 1)
                 val from = Calendar.getInstance().apply {
                     set(Calendar.YEAR, fyStartYear); set(Calendar.MONTH, Calendar.APRIL); set(Calendar.DAY_OF_MONTH, 1)
                     set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -1837,7 +1894,7 @@ fun BillsScreen() {
         }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
-                listOf("month" to "This month", "last" to "Last month", "fy" to "This FY",
+                listOf("month" to "This month", "last" to "Last month", "fy" to ("FY " + activeFy(prefs)),
                        "custom" to "Dates", "all" to "All time").forEach { (id, label) ->
                     val on = period == id
                     OutlinedButton(onClick = { period = id }, modifier = Modifier.padding(end = 6.dp),
@@ -1847,6 +1904,37 @@ fun BillsScreen() {
                     }
                 }
             }
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Showing " + activeFy(prefs) + "  \u00b7  1 Apr to 31 Mar", fontSize = 11.sp, color = Color.Gray,
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = { showFy = true },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text("CHANGE FY \u25be", fontSize = 11.sp, color = Color(0xFF2E7D32))
+                }
+            }
+            if(showFy) AlertDialog(
+                onDismissRequest = { showFy = false },
+                title = { Text("Which year?") },
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("The bills never move. This only changes the window the app looks through.",
+                        fontSize = 11.sp, color = Color.Gray)
+                    Spacer(Modifier.height(6.dp))
+                    availableFys(ctx).forEach { fy ->
+                        val on = activeFy(prefs) == fy
+                        Row(Modifier.fillMaxWidth().clickable {
+                            setActiveFy(prefs, fy); showFy = false; period = "fy"; reload++
+                        }.background(if(on) Color(0xFFE8EDE8) else Color.Transparent)
+                            .padding(vertical = 10.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if(on) "\u25cf" else "\u25cb", fontSize = 14.sp, color = Color(0xFF2E7D32),
+                                modifier = Modifier.padding(end = 8.dp))
+                            Text("FY " + fy, fontSize = 14.sp, fontWeight = if(on) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f))
+                            Text("1 Apr 20" + fy.take(2) + " \u2013 31 Mar 20" + fy.takeLast(2), fontSize = 11.sp, color = Color.Gray)
+                        }
+                        Divider(color = Color(0x0F000000))
+                    }
+                } },
+                confirmButton = { TextButton(onClick = { showFy = false }) { Text("CLOSE") } })
             if(period == "custom") Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 OutlinedTextField(fromTxt, { fromTxt = it }, label = { Text("From dd-mm-yyyy") }, modifier = Modifier.weight(1f), singleLine = true)
                 Spacer(Modifier.width(5.dp))
@@ -7895,7 +7983,7 @@ fun restoreTable(ctx: Context, table: String, cols: List<String>, arr: org.json.
             }
             try {
                 val row = w.insertWithOnConflict(table, null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
-                if(row >= 0) n++ else if(firstError.isEmpty()) firstError = "the database refused the row"
+                if(row >= 0) { n++; restoreTick() } else if(firstError.isEmpty()) firstError = "the database refused the row"
             } catch(e: Exception) { if(firstError.isEmpty()) firstError = e.message ?: e.javaClass.simpleName }
         }
     } catch(e: Exception) { if(firstError.isEmpty()) firstError = e.message ?: e.javaClass.simpleName }
@@ -8955,6 +9043,46 @@ data class CustomerRow(val phone: String, val name: String, val addr1: String, v
                        val financed: Boolean = false, val spendFy: Double = 0.0)
 
 // The financial year starts in April, so "this year" means Apr-Mar, not January.
+// Which financial year the app is showing. The data never moves - only the window does - so the
+// book stays whole while a shop with five years of history still opens on one year.
+fun activeFy(prefs: android.content.SharedPreferences): String =
+    (prefs.getString("activeFy", "") ?: "").takeIf { it.length == 5 } ?: fyLabel()
+
+fun setActiveFy(prefs: android.content.SharedPreferences, fy: String) {
+    prefs.edit().putString("activeFy", fy).apply()
+}
+
+// "26-27" -> 1 Apr 2026 .. 1 Apr 2027
+fun fyRange(fy: String): Pair<Long, Long> {
+    val start = (fy.take(2).toIntOrNull() ?: (Calendar.getInstance().get(Calendar.YEAR) % 100)) + 2000
+    fun at(y: Int) = Calendar.getInstance().apply {
+        set(Calendar.YEAR, y); set(Calendar.MONTH, Calendar.APRIL); set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    return at(start) to at(start + 1)
+}
+
+// Every year the phone actually holds, newest first, read from the bills themselves.
+fun availableFys(ctx: Context): List<String> {
+    val lo: Long; val hi: Long
+    try {
+        db(ctx).readableDatabase.rawQuery("SELECT MIN(ms), MAX(ms) FROM bills", null).use { c ->
+            if(c.moveToFirst()) { lo = c.getLong(0); hi = c.getLong(1) } else { lo = 0L; hi = 0L }
+        }
+    } catch(e: Exception) { return listOf(fyLabel()) }
+    if(lo <= 0L || hi <= 0L) return listOf(fyLabel())
+    fun fyStartOf(ms: Long): Int {
+        val c = Calendar.getInstance().apply { timeInMillis = ms }
+        val y = c.get(Calendar.YEAR)
+        return if(c.get(Calendar.MONTH) + 1 >= 4) y else y - 1
+    }
+    val a = fyStartOf(lo); val b = fyStartOf(hi)
+    val out = mutableListOf<String>()
+    var y = b
+    while(y >= a) { out.add(String.format("%02d-%02d", y % 100, (y + 1) % 100)); y-- }
+    return out.ifEmpty { listOf(fyLabel()) }
+}
+
 fun fyStartMs(): Long {
     val c = Calendar.getInstance()
     val year = if(c.get(Calendar.MONTH) + 1 >= 4) c.get(Calendar.YEAR) else c.get(Calendar.YEAR) - 1
@@ -10036,9 +10164,17 @@ fun insertBillRow(w: android.database.sqlite.SQLiteDatabase, o: JSONObject, ms: 
     w.insertWithOnConflict("bills", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
 }
 fun restoreJson(ctx: Context, text: String): String {
-    val root = try { JSONObject(text) } catch(e: Exception) { return "That file is not a PenKhata backup" }
-    if(root.optString("type") != "penkhata-backup") return "That file is not a PenKhata backup"
+    // the parse alone is seconds on a 7 MB file, so the bar starts before it
+    restoreProgress.value = RestoreProgress("Reading the file", 0, 1, true)
+    val root = try { JSONObject(text) } catch(e: Exception) {
+        restoreEnd(); return "That file is not a PenKhata backup" }
+    if(root.optString("type") != "penkhata-backup") { restoreEnd(); return "That file is not a PenKhata backup" }
     restoreProblems.clear()
+    // the file says how many rows it holds, so the bar can be a real fraction rather than a guess
+    var rowTotal = 0
+    for(t in listOf("invoices", "ledger", "expenses", "stock", "customers")) rowTotal += root.optJSONArray(t)?.length() ?: 0
+    for((t, _) in BACKUP_TABLES) rowTotal += root.optJSONArray(t)?.length() ?: 0
+    restoreBegin("Preparing", rowTotal)
     val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
     val ed = prefs.edit()
     var settingsCount = 0
@@ -10067,6 +10203,7 @@ fun restoreJson(ctx: Context, text: String): String {
         var extra = 0
         for((table, cols) in BACKUP_TABLES) {
             val arr = root.optJSONArray(table) ?: continue
+            restoreStep("Restoring " + table)
             extra += restoreTable(ctx, table, cols, arr)
         }
         // a shop with no outlet cannot number a bill; make one if the file carried none
@@ -10077,7 +10214,7 @@ fun restoreJson(ctx: Context, text: String): String {
         root.optJSONArray("invoices")?.let { arr ->
             for(i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                insertBillRow(w, o, o.optLong("ms", System.currentTimeMillis() + i)); inv++
+                insertBillRow(w, o, o.optLong("ms", System.currentTimeMillis() + i)); inv++; restoreTick()
             }
         }
         root.optJSONArray("ledger")?.let { arr ->
@@ -10087,7 +10224,7 @@ fun restoreJson(ctx: Context, text: String): String {
                 cv.put("id", o.optLong("id", System.currentTimeMillis() + i)); cv.put("date", o.optString("date"))
                 cv.put("party", o.optString("party")); cv.put("type", o.optString("type"))
                 cv.put("amt", o.optDouble("amt", 0.0)); cv.put("descr", o.optString("desc"))
-                w.insertWithOnConflict("ledger", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); led++
+                w.insertWithOnConflict("ledger", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); led++; restoreTick()
             }
         }
         root.optJSONArray("expenses")?.let { arr ->
@@ -10096,7 +10233,7 @@ fun restoreJson(ctx: Context, text: String): String {
                 val cv = android.content.ContentValues()
                 cv.put("id", o.optLong("id", System.currentTimeMillis() + i)); cv.put("ms", o.optLong("ms", System.currentTimeMillis() + i))
                 cv.put("note", o.optString("note")); cv.put("amount", o.optDouble("amount", 0.0))
-                w.insertWithOnConflict("expenses", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); exp++
+                w.insertWithOnConflict("expenses", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); exp++; restoreTick()
             }
         }
         root.optJSONArray("stock")?.let { arr ->
@@ -10108,7 +10245,7 @@ fun restoreJson(ctx: Context, text: String): String {
                 cv.put("cost", o.optDouble("cost", 0.0)); cv.put("mrp", o.optDouble("mrp", 0.0))
                 cv.put("qty", o.optInt("qty", 0)); cv.put("supplier", o.optString("supplier")); cv.put("addedOn", o.optString("addedOn"))
                 cv.put("brand", o.optString("brand")); cv.put("cls", o.optString("cls")); cv.put("variant", o.optString("variant"))
-                w.insertWithOnConflict("stock", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); st++
+                w.insertWithOnConflict("stock", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE); st++; restoreTick()
             }
         }
         var cust = 0
@@ -10125,21 +10262,25 @@ fun restoreJson(ctx: Context, text: String): String {
                 cv.put("firstMs", o.optLong("firstMs", 0)); cv.put("lastMs", o.optLong("lastMs", 0))
                 cv.put("bills", o.optInt("bills", 0))
                 w.insertWithOnConflict("customers", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
-                cust++
+                cust++; restoreTick()
             }
         }
         w.setTransactionSuccessful()
     } catch(e: Exception) {
+        restoreEnd()
         return "Restore failed: " + (e.message ?: "unknown error")
     } finally {
         w.endTransaction()
     }
     // a backup made before the master existed has no customers: the bills still know them
+    restoreStep("Rebuilding customers from the bills")
     val rebuilt = rebuildCustomersFromBills(ctx)
     // the restored master may still carry "GALAXY A56 5G 12/256" as one name
     prefs.edit().putBoolean("variantSplitDone", false).apply()
     // backups made before 3.6.2 carry no tax columns; rebuild them from the lines
+    restoreStep("Checking the totals")
     val repaired = try { repairAggregates(ctx) } catch(e: Exception) { 0 }
+    restoreEnd()
     return "Restored $settingsCount settings, $inv invoices, $led ledger entries, $exp expenses, $st stock lines." +
            " Customers rebuilt from bills: " + countRows(ctx, "customers") + "." +
            (if(repaired > 0) " Rebuilt tax for $repaired old bill(s)." else "") +
