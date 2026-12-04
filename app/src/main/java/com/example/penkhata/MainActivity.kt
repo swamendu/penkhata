@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.81 · P4.2"
+const val APP_VERSION = "9.82 · P4.3"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "",
@@ -3260,6 +3260,19 @@ fun GstScreen() {
                 Text("No bills in " + monthLabel + ".", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 10.dp))
                 Text("Step back a month, or make a bill and this fills itself.", fontSize = 11.sp, color = Color.Gray)
             }
+            // filing a return freezes the month: after this a bill can only be corrected, not removed
+            OutlinedButton(onClick = {
+                scope.launch {
+                    val n = withContext(Dispatchers.IO) { markMonthFiled(ctx, monthStart, monthEnd) }
+                    Toast.makeText(ctx, if(n > 0) n.toString() + " bill(s) frozen - this month is filed. A correction now needs a credit note."
+                                            else "Every bill in this month is already frozen.", Toast.LENGTH_LONG).show()
+                    reload++
+                }
+            }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Text("MARK THIS MONTH FILED", fontSize = 11.sp)
+            }
+            Text("Once a month is filed its bills cannot be cancelled or edited. That is the point - the return and the book must agree.",
+                fontSize = 9.sp, color = Color.Gray)
             if(creditNotes.isNotEmpty()) {
                 val cnTax = creditNotes.sumOf { it.tax }
                 Text("\u26a0 " + creditNotes.size + " credit note(s) this month, reversing \u20b9" + inr(cnTax) + " of tax.",
@@ -8213,6 +8226,15 @@ fun repairAggregates(ctx: Context): Int {
         try {
             w.execSQL("UPDATE bills SET posState = bstate WHERE (posState IS NULL OR posState = '') AND IFNULL(bstate,'') <> ''")
         } catch(e: Exception) { noteLoadError("pos backfill", e) }
+        // a restore lifts the freeze; put it back before anything else runs
+        try {
+            w.execSQL("""CREATE TRIGGER IF NOT EXISTS trg_bills_frozen_update
+                BEFORE UPDATE ON bills WHEN OLD.reported = 1
+                BEGIN SELECT RAISE(ABORT, 'This bill is in a filed return. Issue a credit note instead.'); END""")
+            w.execSQL("""CREATE TRIGGER IF NOT EXISTS trg_bills_frozen_delete
+                BEFORE DELETE ON bills WHEN OLD.reported = 1
+                BEGIN SELECT RAISE(ABORT, 'This bill is in a filed return and cannot be deleted.'); END""")
+        } catch(e: Exception) { noteLoadError("freeze restore", e) }
         val todo = mutableListOf<Pair<Long, Pair<Double, Double>>>()
         w.rawQuery("SELECT ms,lines,tax,total FROM bills", null).use { c ->
             while(c.moveToNext()) {
@@ -8347,6 +8369,17 @@ fun restoreStockForBill(ctx: Context, lines: List<InvItem>) {
 }
 fun cancelBill(ctx: Context, ms: Long, reason: String): Boolean {
     return try {
+        // once a bill is in a filed return it is frozen: a credit note is the only way back
+        try {
+            db(ctx).readableDatabase.rawQuery("SELECT IFNULL(reported,0) FROM bills WHERE ms = ?", arrayOf(ms.toString())).use { c ->
+                if(c.moveToNext() && c.getInt(0) != 0) {
+                    android.widget.Toast.makeText(ctx,
+                        "This bill is in a filed return. Issue a credit note instead - the bill and the note both stay.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                    return false
+                }
+            }
+        } catch(e: Exception) { noteLoadError("freeze check", e) }
         val o = billJson(ctx, ms) ?: return false
         val lines = mutableListOf<InvItem>()
         val arr = o.optJSONArray("lines") ?: JSONArray()
@@ -9036,6 +9069,19 @@ fun createCreditNote(ctx: Context, billMs: Long, reason: String): String {
         audit(ctx, "CREDIT NOTE", "bills", inv, "issued", cnNo + " | " + reason)
         cnNo
     } catch(e: Exception) { noteLoadError("credit note", e); "The credit note could not be saved" }
+}
+
+// Marking a month filed is what freezes it. Until this runs, a same-day mis-key is still a draft
+// error and can simply be cancelled - which is the compromise the spec asks for.
+fun markMonthFiled(ctx: Context, fromMs: Long, toMs: Long): Int {
+    return try {
+        val cv = android.content.ContentValues()
+        cv.put("reported", 1)
+        val n = db(ctx).writableDatabase.update("bills", cv, "ms >= ? AND ms < ? AND IFNULL(reported,0) = 0",
+            arrayOf(fromMs.toString(), toMs.toString()))
+        audit(ctx, "FREEZE", "bills", "month", "reported=0", "reported=1 | " + n + " bill(s)")
+        n
+    } catch(e: Exception) { noteLoadError("mark filed", e); 0 }
 }
 
 fun loadCreditNotes(ctx: Context, fromMs: Long, toMs: Long): List<CreditNote> {
@@ -10623,6 +10669,7 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
             "noCombine" to "TEXT DEFAULT ''", "settleBy" to "TEXT DEFAULT 'Credit note'",
             "settlement" to "TEXT DEFAULT 'COMMERCIAL'"))
         healColumns(db, "stock", listOf("marginScheme" to "INTEGER DEFAULT 0"))
+        healColumns(db, "bills", listOf("reported" to "INTEGER DEFAULT 0"))
         healColumns(db, "bills", listOf("posState" to "TEXT DEFAULT ''",
             "bPan" to "TEXT DEFAULT ''", "form97" to "INTEGER DEFAULT 0"))
         healColumns(db, "branches", listOf(
@@ -10718,6 +10765,14 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 billMs INTEGER DEFAULT 0, date TEXT DEFAULT '', ms INTEGER DEFAULT 0,
                 taxable REAL DEFAULT 0, cgst REAL DEFAULT 0, sgst REAL DEFAULT 0, igst REAL DEFAULT 0,
                 tax REAL DEFAULT 0, total REAL DEFAULT 0, reason TEXT DEFAULT '', who TEXT DEFAULT '')""")
+            // A posted bill does not change. Enforced in the database, not only in the screen,
+            // because a rule the UI keeps is not a rule.
+            safeExec(db, """CREATE TRIGGER IF NOT EXISTS trg_bills_frozen_update
+                BEFORE UPDATE ON bills WHEN OLD.reported = 1
+                BEGIN SELECT RAISE(ABORT, 'This bill is in a filed return. Issue a credit note instead.'); END""")
+            safeExec(db, """CREATE TRIGGER IF NOT EXISTS trg_bills_frozen_delete
+                BEFORE DELETE ON bills WHEN OLD.reported = 1
+                BEGIN SELECT RAISE(ABORT, 'This bill is in a filed return and cannot be deleted.'); END""")
             // Rule 56. Nothing writes to this but the audit() helper, and nothing deletes from it.
             safeExec(db, """CREATE TABLE IF NOT EXISTS audit_log(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER DEFAULT 0, who TEXT DEFAULT '',
@@ -11384,6 +11439,11 @@ fun restoreJson(ctx: Context, text: String): String {
     var inv = 0; var led = 0; var exp = 0; var st = 0
     w.beginTransaction()
     try {
+        // a restore replaces the book, so the freeze is lifted for its duration and put back after
+        try {
+            w.execSQL("DROP TRIGGER IF EXISTS trg_bills_frozen_update")
+            w.execSQL("DROP TRIGGER IF EXISTS trg_bills_frozen_delete")
+        } catch(e: Exception) { noteLoadError("freeze lift", e) }
         // a restore replaces what is there, rather than merging two shops together
         for(t in listOf("bills", "ledger", "expenses", "stock")) w.delete(t, null, null)
         // the newer tables are restored only when the file carries them: an older backup must not

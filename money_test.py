@@ -1002,6 +1002,75 @@ def test_credit_note_reverses_and_fits_sixteen():
     check("nothing is left behind", round(original["tax"] + reversal["tax"], 2), 0.0)
 
 
+def test_a_posted_bill_cannot_change():
+    """Once a bill is in a filed return it is frozen. A correction is a new document.
+
+    From the build spec: a posted bill cannot be updated or deleted by any path; a same-day
+    mis-typed bill can still be corrected before it is reported. The freeze is enforced in the
+    database, not only in the screen, because a rule the UI keeps is not a rule.
+    """
+    class Frozen(Exception):
+        pass
+
+    class Bills:
+        def __init__(self):
+            self.rows = {}
+
+        def insert(self, inv, reported=0):
+            self.rows[inv] = {"reported": reported, "total": 100.0}
+
+        def update(self, inv, **changes):
+            if inv not in self.rows:
+                raise KeyError(inv)
+            if self.rows[inv]["reported"] == 1:
+                raise Frozen("This bill is in a filed return. Issue a credit note instead.")
+            self.rows[inv].update(changes)
+
+        def delete(self, inv):
+            if inv not in self.rows:
+                raise KeyError(inv)
+            if self.rows[inv]["reported"] == 1:
+                raise Frozen("This bill is in a filed return and cannot be deleted.")
+            del self.rows[inv]
+
+        def mark_month_filed(self):
+            for r in self.rows.values():
+                r["reported"] = 1
+
+    b = Bills()
+    b.insert("MM/2627/0412/001")
+    # a same-day mis-key is still a draft error and can be cancelled
+    b.update("MM/2627/0412/001", total=90.0)
+    check("a draft bill can be corrected", b.rows["MM/2627/0412/001"]["total"], 90.0)
+    b.delete("MM/2627/0412/001")
+    check("a draft bill can be deleted", len(b.rows), 0)
+
+    # once the month is filed, nothing can touch it
+    b.insert("MM/2627/0412/002")
+    b.insert("MM/2627/0412/003")
+    b.mark_month_filed()
+    try:
+        b.update("MM/2627/0412/002", total=50.0)
+        check("an update on a filed bill must be refused", True, False)
+    except Frozen:
+        check("an update on a filed bill is refused", True, True)
+
+    try:
+        b.delete("MM/2627/0412/003")
+        check("a delete on a filed bill must be refused", True, False)
+    except Frozen:
+        check("a delete on a filed bill is refused", True, True)
+
+    check("both bills are still there", len(b.rows), 2)
+    check("the totals did not move", b.rows["MM/2627/0412/002"]["total"], 100.0)
+
+    # the freeze is lifted only by a restore, which replaces the whole book
+    def restore(rows):
+        rows.clear()
+    restore(b.rows)
+    check("a restore may clear the book", len(b.rows), 0)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -1020,7 +1089,8 @@ def main():
                test_three_way_scheme_classifier,
                test_warranty_replacement_moves_stock_with_no_tax,
                test_audit_log_records_the_before,
-               test_credit_note_reverses_and_fits_sixteen):
+               test_credit_note_reverses_and_fits_sixteen,
+               test_a_posted_bill_cannot_change):
         fn()
     print()
     if FAIL:
