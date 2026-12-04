@@ -3214,7 +3214,8 @@ fun GstScreen() {
         value = withContext(Dispatchers.IO) { loadGstr1(ctx, monthStart, monthEnd) }
         gstLoaded = true
     }
-    val creditNotes by produceState(initialValue = emptyList<CreditNote>(), monthStart) {
+    var gstReload by remember { mutableStateOf(0) }
+    val creditNotes by produceState(initialValue = emptyList<CreditNote>(), monthStart, gstReload) {
         value = withContext(Dispatchers.IO) { loadCreditNotes(ctx, monthStart, monthEnd) }
     }
     val docSeries by produceState(initialValue = emptyList<DocSeries>(), monthStart) {
@@ -3266,7 +3267,7 @@ fun GstScreen() {
                     val n = withContext(Dispatchers.IO) { markMonthFiled(ctx, monthStart, monthEnd) }
                     Toast.makeText(ctx, if(n > 0) n.toString() + " bill(s) frozen - this month is filed. A correction now needs a credit note."
                                             else "Every bill in this month is already frozen.", Toast.LENGTH_LONG).show()
-                    reload++
+                    gstReload++
                 }
             }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 Text("MARK THIS MONTH FILED", fontSize = 11.sp)
