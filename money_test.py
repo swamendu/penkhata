@@ -542,6 +542,43 @@ def test_cash_limit_section_186():
     check("a warned bill is still billable", level > 0, True)
 
 
+def test_the_two_mandatory_gates():
+    """Rule 46(e) and Rule 159. These are not warnings - above the thresholds the bill cannot save.
+
+    46(e): an unregistered buyer at fifty thousand or more needs name, address and a State code.
+    159:   any sale over two lakh, whatever the mode, needs a PAN or a Form 97.
+    """
+    import re as _re
+
+    def pan_ok(pan):
+        return bool(_re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan.strip().upper()))
+
+    def problems(taxable, total, name, addr, state, gst, pan, form97):
+        out = []
+        unregistered = not gst.strip()
+        if unregistered and taxable >= 50000.0:
+            if not name.strip(): out.append("name")
+            if not addr.strip(): out.append("address")
+            if len("".join(c for c in state if c.isdigit())) != 2: out.append("state")
+        if total > 200000.0:
+            if not pan_ok(pan) and not form97: out.append("pan")
+        return out
+
+    check("a small cash bill to a walk-in passes", problems(20000, 20000, "", "", "", "", "", False), [])
+    check("forty-nine thousand unregistered still passes", problems(49999, 49999, "", "", "", "", "", False), [])
+    check("fifty thousand unregistered needs the particulars",
+          problems(50000, 50000, "", "", "", "", "", False), ["name", "address", "state"])
+    check("a registered buyer above fifty thousand passes",
+          problems(60000, 60000, "", "", "", "21ABCDE1234F1Z5", "", False), [])
+    check("two lakh exactly is not over the gate", problems(200000, 200000, "A", "B", "21", "", "", False), [])
+    check("over two lakh needs a PAN", problems(200001, 200001, "A", "B", "21", "", "", False), ["pan"])
+    check("a valid PAN clears it", problems(200001, 200001, "A", "B", "21", "", "ABCDE1234F", False), [])
+    check("Form 97 clears it where there is no PAN", problems(200001, 200001, "A", "B", "21", "", "", True), [])
+    check("a malformed PAN is not a PAN", pan_ok("ABCDE1234"), False)
+    check("a lowercase PAN is accepted", pan_ok("abcde1234f"), True)
+    check("the state code must be two digits", problems(60000, 60000, "A", "B", "2", "", "", False), ["state"])
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -549,7 +586,8 @@ def main():
                test_invoice_number_fits_sixteen,
                test_place_of_supply_decides_the_tax,
                test_table_13_adds_up,
-               test_cash_limit_section_186):
+               test_cash_limit_section_186,
+               test_the_two_mandatory_gates):
         fn()
     print()
     if FAIL:

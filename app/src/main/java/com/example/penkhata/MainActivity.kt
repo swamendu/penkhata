@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.70 · P1.4"
+const val APP_VERSION = "9.71 · P1.5"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -214,6 +214,46 @@ fun installCrashLogger(ctx: Context) {
 }
 fun readCrashLog(ctx: Context): String = try { if(crashLogFile(ctx).exists()) crashLogFile(ctx).readText() else "" } catch(e: Exception) { "" }
 fun clearCrashLog(ctx: Context) { try { crashLogFile(ctx).delete() } catch(e: Exception) { } }
+
+// Two gates that are not warnings. Below these thresholds a bill saves; above them it cannot,
+// because the invoice would be short of a particular the law requires.
+//   Rule 46(e): an unregistered buyer at fifty thousand or more needs name, address,
+//               delivery address, and the State with its code.
+//   Rule 159:   any sale over two lakh, whatever the mode, needs the buyer's PAN or Form 97.
+const val GATE_46E = 50000.0
+const val GATE_159 = 200000.0
+
+// A bill that demanded a PAN but did not keep it leaves the CA with nothing to check.
+fun recordPan(ctx: Context, ms: Long, pan: String, form97: Boolean) {
+    try {
+        val cv = android.content.ContentValues()
+        cv.put("bPan", pan.trim().uppercase(Locale.ENGLISH))
+        cv.put("form97", if(form97) 1 else 0)
+        db(ctx).writableDatabase.update("bills", cv, "ms=?", arrayOf(ms.toString()))
+    } catch(e: Exception) { noteLoadError("pan record", e) }
+}
+
+fun panLooksValid(pan: String): Boolean =
+    pan.trim().uppercase(Locale.ENGLISH).matches(Regex("[A-Z]{5}[0-9]{4}[A-Z]"))
+
+// Empty means the bill may proceed. Each entry is a sentence to put in front of the counter.
+fun billGateProblems(taxable: Double, total: Double, buyerName: String, buyerAddr: String,
+                     buyerState: String, buyerGst: String, pan: String, form97: Boolean): List<String> {
+    val out = mutableListOf<String>()
+    val unregistered = buyerGst.trim().isBlank()
+    if(unregistered && taxable >= GATE_46E) {
+        if(buyerName.trim().isBlank()) out.add("Rule 46(e): the buyer's name is needed above \u20b950,000 to an unregistered buyer.")
+        if(buyerAddr.trim().isBlank()) out.add("Rule 46(e): the buyer's address is needed above \u20b950,000 to an unregistered buyer.")
+        val st = buyerState.trim().filter { it.isDigit() }
+        if(st.length != 2) out.add("Rule 46(e): the State code (two digits) is needed above \u20b950,000 to an unregistered buyer.")
+    }
+    if(total > GATE_159) {
+        val hasPan = panLooksValid(pan)
+        if(!hasPan && !form97) out.add("Rule 159: any sale over \u20b92,00,000 needs the buyer's PAN, or a Form 97 declaration where they have none.")
+        else if(!hasPan && form97 && pan.trim().isNotBlank()) out.add("Rule 159: the PAN does not look like a PAN (AAAAA9999A). Clear it or correct it.")
+    }
+    return out
+}
 
 // Section 186 of the Income-tax Act 2025. A person may not receive two lakh or more in cash for
 // one event, one transaction, or one day. The penalty is a hundred per cent of the amount and it
@@ -4226,6 +4266,9 @@ fun InvoiceScreen(isQuote: Boolean) {
     var bAddr1 by rememberSaveable { mutableStateOf("") }; var bAddr2 by rememberSaveable { mutableStateOf("") }
     var bLandmark by rememberSaveable { mutableStateOf("") }; var bPincode by rememberSaveable { mutableStateOf("") }
     var bPhone by rememberSaveable { mutableStateOf("") }
+    // Rule 159: above two lakh the buyer's PAN, or a Form 97 where they have none
+    var bPan by rememberSaveable { mutableStateOf("") }
+    var form97 by rememberSaveable { mutableStateOf(false) }
     var nameLocked by rememberSaveable { mutableStateOf(false) }
     // a customer who moved: only the address fields open, and only on request
     var addrUnlock by remember { mutableStateOf(false) }
@@ -4450,7 +4493,22 @@ fun InvoiceScreen(isQuote: Boolean) {
                 }
             }, label={Text("Phone")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone, imeAction=ImeAction.Next), modifier=Modifier.fillMaxWidth(), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             Row { OutlinedTextField(bGst, {if(!nameLocked) bGst=it}, readOnly = nameLocked, label={Text("GSTIN")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(bState, {if(!nameLocked) bState=it}, readOnly = nameLocked, label={Text("State Code")}, keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Next), modifier=Modifier.weight(1f), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
-            // say where the supply is deemed to be made, and what tax that brings
+            // Rule 159: above two lakh the PAN is a particular the invoice cannot be short of
+            OutlinedTextField(bPan, { v -> bPan = v.uppercase().filter { it.isLetterOrDigit() }.take(10) },
+                label={Text("Buyer PAN (above \u20b92 lakh)")}, modifier=Modifier.fillMaxWidth(), singleLine = true,
+                supportingText = { Text("AAAAA9999A", fontSize = 9.sp) })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = form97, onCheckedChange = { form97 = it })
+                Text("Buyer has no PAN - Form 97 declaration taken", fontSize = 11.sp)
+            }
+            val gate = billGateProblems(calc.taxable, calc.grand, bName, bAddr1, bState, bGst, bPan, form97)
+            if(gate.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth().padding(top = 4.dp)) { Column(Modifier.padding(10.dp)) {
+                    Text("This bill cannot be saved yet", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Red)
+                    gate.forEach { Text("\u2022 " + it, fontSize = 11.sp, color = Color.Red) }
+                } }
+            }
+            // say where the supply is deemed to be made, and what that brings
             Text("Place of supply: " + posState + " - " + stateName(posState) +
                  (if(calc.interState) "  \u00b7  other state, so IGST" else "  \u00b7  same state, so CGST + SGST"),
                 fontSize=12.sp, color= if(calc.interState) Color(0xFFB26A00) else Color(0xFF2E7D32))
@@ -4692,6 +4750,12 @@ fun InvoiceScreen(isQuote: Boolean) {
                 val snapNote = delNote
                 val snapItems = items; val snapCalc = calc
                 val snapBuyer = listOf(bName, bAddr1, bAddr2, bLandmark, bPincode, bPhone, bGst, bState)
+                // the two gates are not warnings: above these thresholds the invoice would be
+                // short of a particular the law requires, so it does not get written
+                val gateStop = billGateProblems(snapCalc.taxable, snapCalc.grand, bName, bAddr1, bState, bGst, bPan, form97)
+                if(gateStop.isNotEmpty()) {
+                    Toast.makeText(ctx, gateStop.first(), Toast.LENGTH_LONG).show()
+                } else {
                 val snapFinance = if(finOn) listOf("FINANCE", finLender.trim(), finTenure.ifBlank { "0" },
                     (finEmi.toDoubleOrNull() ?: 0.0).toString(), (finDisb.toDoubleOrNull() ?: 0.0).toString(),
                     finLoanId.trim()).joinToString("|") else finance
@@ -4713,6 +4777,7 @@ fun InvoiceScreen(isQuote: Boolean) {
                         withContext(Dispatchers.IO) {
                             saveInvoiceData(ctx, billMs, isQuote, snapInv, snapDate, snapPay, snapNote, buyer, sel,
                                 snapBillDisc, snapExch, snapCash, snapUpi, snapCard, snapFinance, snapCalc, snapItems)
+                            recordPan(ctx, billMs, bPan, form97)
                             // no PDF is kept: this one goes to the cache only so it can be shown now
                             createPdf(ctx, isQuote, snapInv, snapDate, snapPay, snapNote, sel.name, sel.addr, sel.phone, sel.email,
                                 sel.landmark, sel.pincode, sel.gst, sel.bank, sel.ifsc, sel.juris,
@@ -4739,6 +4804,7 @@ fun InvoiceScreen(isQuote: Boolean) {
                         // the invoice is saved; sharing is done later from Files -> Bills
                         Toast.makeText(ctx, "Invoice saved - find it under Files \u2192 Bills", Toast.LENGTH_LONG).show()
                     }
+                }
                 }
             }
         }, modifier=Modifier.fillMaxWidth(), colors=ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))) { Text(if(busy) "SAVING..." else if(isQuote) "SAVE QUOTATION" else "GENERATE INVOICE") }
@@ -9785,7 +9851,8 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
         healColumns(db, "schemes", listOf(
             "planNo" to "TEXT DEFAULT ''", "dealerShare" to "REAL DEFAULT 0", "needsImei" to "INTEGER DEFAULT 0",
             "noCombine" to "TEXT DEFAULT ''", "settleBy" to "TEXT DEFAULT 'Credit note'"))
-        healColumns(db, "bills", listOf("posState" to "TEXT DEFAULT ''"))
+        healColumns(db, "bills", listOf("posState" to "TEXT DEFAULT ''",
+            "bPan" to "TEXT DEFAULT ''", "form97" to "INTEGER DEFAULT 0"))
         healColumns(db, "branches", listOf(
             "invCode" to "TEXT DEFAULT ''", "serialMonth" to "TEXT DEFAULT ''"))
         healColumns(db, "finance", listOf(
