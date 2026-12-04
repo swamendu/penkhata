@@ -403,19 +403,32 @@ def test_merge():
 def test_invoice_number_fits_sixteen():
     """Rule 46(b): a consecutive serial of at most sixteen characters, unique for the year.
 
-    The format is XX/2627/0412/001 - two letters, the year, the day and month, then the counter.
-    A fourth counter digit or a third letter would break the law, so the shape is asserted here.
+    XX/2627/0412/001 - two letters, the year, the day and month, then the counter. The counter
+    resets with the date printed beside it, and past 999 the third character becomes a letter so
+    the number never grows a seventeenth.
     """
-    def make(code, fy, dd, mm, serial):
-        return "%s/%s/%02d%02d/%03d" % (code, fy, dd, mm, serial)
+    def serial_text(n):
+        if n <= 999:
+            return "%03d" % n
+        k = n - 1000
+        return chr(ord('A') + min(k // 99, 25)) + "%02d" % (k % 99 + 1)
 
-    check("invoice number fits in sixteen", len(make("MM", "2627", 4, 12, 1)) <= 16, True)
-    check("sixteen is reached at the limit", len(make("MM", "2627", 31, 12, 999)), 16)
+    def make(code, fy, dd, mm, n):
+        return "%s/%s/%02d%02d/%s" % (code, fy, dd, mm, serial_text(n))
+
+    check("fits in sixteen", len(make("MM", "2627", 4, 12, 1)) <= 16, True)
+    check("sixteen at the limit", len(make("MM", "2627", 31, 12, 999)), 16)
     check("only letters, digits and slashes",
-          bool(re.fullmatch(r"[A-Z]{2}/\d{4}/\d{4}/\d{3}", make("MM", "2627", 4, 12, 1))), True)
-    check("a counter past 999 would be illegal", len(make("MM", "2627", 4, 12, 1000)) > 16, True)
+          bool(re.fullmatch(r"[A-Z]{2}/\d{4}/\d{4}/[0-9A-Z]{3}", make("MM", "2627", 4, 12, 1))), True)
+    check("the serial never grows to four digits", len(serial_text(1000)), 3)
+    check("1000 becomes A01", serial_text(1000), "A01")
+    # each letter carries ninety-nine numbers: A01..A99, then B01
+    check("1098 becomes A99", serial_text(1098), "A99")
+    check("1099 becomes B01", serial_text(1099), "B01")
+    check("999 stays numeric", serial_text(999), "999")
+    check("still sixteen past 999", len(make("MM", "2627", 4, 12, 1000)), 16)
     check("two outlets never collide", make("MM", "2627", 4, 12, 1) == make("CN", "2627", 4, 12, 1), False)
-    check("a new month is a new number", make("MM", "2627", 4, 12, 1) == make("MM", "2627", 4, 1, 1), False)
+    check("a new day is a new number", make("MM", "2627", 4, 12, 1) == make("MM", "2627", 5, 12, 1), False)
     check("4 Dec is not 12 April", make("MM", "2627", 4, 12, 1) == make("MM", "2627", 12, 4, 1), False)
 
 

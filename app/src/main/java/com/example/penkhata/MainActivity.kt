@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.66 · prefix refresh"
+const val APP_VERSION = "9.67 · P1.1"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -1164,9 +1164,20 @@ fun invoiceCodeOf(b: Branch, prefs: android.content.SharedPreferences): String {
     return if(letters.length == 2) letters else "IN"
 }
 
-fun serialMonthKey(): String {
+// The counter resets with the date it is printed beside. The column is still called serialMonth
+// from when it held a month; it holds YYMMDD now.
+fun serialDayKey(): String {
     val c = Calendar.getInstance()
-    return String.format("%02d%02d", c.get(Calendar.YEAR) % 100, c.get(Calendar.MONTH) + 1)
+    return String.format("%02d%02d%02d", c.get(Calendar.YEAR) % 100, c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+}
+
+// Three characters, so the number stays sixteen. Past 999 the third digit becomes a letter rather
+// than a fourth digit: 999 then A01. A fourth digit would make an illegal seventeen.
+fun serialText(n: Int): String {
+    if(n <= 999) return String.format("%03d", n)
+    val k = n - 1000
+    val letter = ('A'.code + (k / 99).coerceAtMost(25)).toChar()
+    return "" + letter + String.format("%02d", (k % 99) + 1)
 }
 
 // Empty means the month's counter has run out. The caller must refuse to bill, not invent a number.
@@ -1176,18 +1187,24 @@ fun nextInvoiceNo(ctx: Context, prefs: android.content.SharedPreferences): Strin
     val fy4 = fyLabel().replace("-", "")
     val c = Calendar.getInstance()
     val ddmm = String.format("%02d%02d", c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1)
-    val key = serialMonthKey()
+    val key = serialDayKey()
     val serial = if(b != null && b.serialMonth == key) b.nextSerial else 1
-    if(serial > 999) return ""
     val code2 = if(b != null) invoiceCodeOf(b, prefs) else "IN"
-    return code2 + "/" + fy4 + "/" + ddmm + "/" + String.format("%03d", serial)
+    return code2 + "/" + fy4 + "/" + ddmm + "/" + serialText(serial)
+}
+
+// How many bills have been issued today, so the screen can warn before the serial turns a corner.
+fun currentSerialToday(ctx: Context, prefs: android.content.SharedPreferences): Int {
+    val bl = loadBranches(ctx)
+    val bb = bl.firstOrNull { it.code == activeBranchCode(prefs) } ?: bl.firstOrNull() ?: return 1
+    return if(bb.serialMonth == serialDayKey()) bb.nextSerial else 1
 }
 
 fun bumpInvoiceNo(ctx: Context, prefs: android.content.SharedPreferences) {
     try {
         val branches = loadBranches(ctx)
         val b = branches.firstOrNull { it.code == activeBranchCode(prefs) } ?: branches.firstOrNull() ?: return
-        val key = serialMonthKey()
+        val key = serialDayKey()
         val next = if(b.serialMonth == key) b.nextSerial + 1 else 1
         saveBranch(ctx, b.copy(nextSerial = next, serialMonth = key))
     } catch(e: Exception) { noteLoadError("invoice number", e) }
@@ -4079,7 +4096,9 @@ fun InvoiceScreen(isQuote: Boolean) {
         (bb?.invCode ?: "") + "|" + (bb?.serialMonth ?: "") + "|" + (bb?.code ?: "")
     }
     var invNo by rememberSaveable(invKey) { mutableStateOf(nextInvoiceNo(ctx, prefs)) }
-    val invFull = invNo.isBlank()
+    // a day past 900 bills is worth saying out loud, but it must never stop a sale
+    val invSerial = remember(invKey) { currentSerialToday(ctx, prefs) }
+    val invNearFull = invSerial >= 900
     var date by rememberSaveable { mutableStateOf(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())) }
     var payMode by rememberSaveable { mutableStateOf("") }; var delNote by rememberSaveable { mutableStateOf("") }
     var bName by rememberSaveable { mutableStateOf("") }
@@ -4186,8 +4205,8 @@ fun InvoiceScreen(isQuote: Boolean) {
         }
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             OutlinedTextField(invNo, {invNo=it}, label={Text("Inv No")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
-            if(invFull) Text("\u26a0 This month's counter is full (999 bills). Change the outlet code or start a new series before billing - the number must not reach seventeen characters.",
-                fontSize = 11.sp, color = Color.Red)
+            if(invNearFull) Text("\u26a0 " + invSerial + " bills issued today. The number stays sixteen characters - past 999 the serial becomes A01 rather than a fourth digit.",
+                fontSize = 11.sp, color = Color(0xFFB26A00))
             OutlinedTextField(date, {date=it}, label={Text("Date")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             Row { OutlinedTextField(payMode, {payMode=it}, label={Text("Pay Mode")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(delNote, {delNote=it}, label={Text("Delivery Note")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
             Text(if(autoPayMode.isBlank()) "Pay Mode fills itself from Cash / UPI / Card below" else "Pay Mode: $autoPayMode", fontSize=12.sp, color=Color(0xFF2E7D32))
@@ -7509,8 +7528,8 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
             val pvCode = editInvCode.uppercase().filter { it in 'A'..'Z' }.take(2).ifBlank { "IN" }
             val pvCal = Calendar.getInstance()
             val pvDdmm = String.format("%02d%02d", pvCal.get(Calendar.DAY_OF_MONTH), pvCal.get(Calendar.MONTH) + 1)
-            val pvSerial = if(editBranch?.serialMonth == serialMonthKey()) (editNext.toIntOrNull() ?: 1) else 1
-            val pvNo = pvCode + "/" + fyLabel().replace("-", "") + "/" + pvDdmm + "/" + String.format("%03d", pvSerial)
+            val pvSerial = if(editBranch?.serialMonth == serialDayKey()) (editNext.toIntOrNull() ?: 1) else 1
+            val pvNo = pvCode + "/" + fyLabel().replace("-", "") + "/" + pvDdmm + "/" + serialText(pvSerial)
             Text("Next bill: " + pvNo + "  (" + pvNo.length + " of 16 characters)",
                 fontSize=11.sp, color= if(pvNo.length > 16) Color.Red else Color(0xFF2E7D32))
         } },
@@ -7701,11 +7720,6 @@ fun convertQuoteToInvoice(ctx: Context, quoteMs: Long): File? {
     val calc = computeBill(lines, bd, exch, cash, upi, card, seller.state, buyer.state, discountDivisor(ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)))
     val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
     val invNo = nextInvoiceNo(ctx, prefs)
-    if(invNo.isBlank()) {
-        android.widget.Toast.makeText(ctx, "This month's invoice counter is full (999). Change the outlet code or start a new series before billing.",
-            android.widget.Toast.LENGTH_LONG).show()
-        return null
-    }
     val dateStr = SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())
     val ms = System.currentTimeMillis()
     saveInvoiceData(ctx, ms, false, invNo, dateStr, o.optString("payMode"), o.optString("delNote"), buyer, seller,
