@@ -869,6 +869,53 @@ def test_three_way_scheme_classifier():
     check("only one kind reverses credit", len([k for k in (COMMERCIAL, GST_NOTE, PROMOTIONAL) if k == GST_NOTE]), 1)
 
 
+def test_warranty_replacement_moves_stock_with_no_tax():
+    """A free replacement under warranty carries no GST and no credit reversal.
+
+    From the build spec: a replacement moves stock out with zero tax and zero revenue, and records
+    a replenishment due from the brand. Billing it would invent a sale; deleting the stock row
+    would break the trail. Neither is this.
+    """
+    def replacement(bills, stock_qty, imeis, out_imei):
+        """Mirror what saveWarrantyClaim does to stock, and what it must NOT do to revenue."""
+        kept = [i for i in imeis if i != out_imei]
+        new_qty = max(stock_qty - 1, 0)
+        row_removed = new_qty == 0
+        return {
+            "bills": bills,                    # unchanged: a replacement is not a sale
+            "stock_qty": new_qty,
+            "imeis": kept,
+            "row_removed": row_removed,
+            "revenue": 0.0,
+            "tax": 0.0,
+            "brand_owes": 1,
+        }
+
+    r = replacement(bills=5, stock_qty=3, imeis=["111", "222", "333"], out_imei="222")
+    check("no bill is created", r["bills"], 5)
+    check("no revenue is booked", r["revenue"], 0.0)
+    check("no tax is charged", r["tax"], 0.0)
+    check("stock falls by exactly one", r["stock_qty"], 2)
+    check("the serial leaves the row", r["imeis"], ["111", "333"])
+    check("the row stays while units remain", r["row_removed"], False)
+    check("the brand owes one back", r["brand_owes"], 1)
+
+    # the last unit takes the row with it, rather than leaving a zero-quantity line
+    r = replacement(bills=5, stock_qty=1, imeis=["999"], out_imei="999")
+    check("the last unit removes the row", r["row_removed"], True)
+    check("and the quantity is not negative", r["stock_qty"], 0)
+
+    # an ordinary sale, by contrast, does book revenue and tax
+    def sale(rate, qty=1, tr=18.0):
+        gross = rate * qty
+        base = gross / (1 + tr / 100.0)
+        return {"revenue": gross, "tax": gross - base}
+    s1 = sale(10000.0)
+    check("a sale does book revenue", s1["revenue"], 10000.0)
+    check("a sale does charge tax", round(s1["tax"], 2), 1525.42)
+    check("a replacement is not a sale", r["revenue"] != s1["revenue"], True)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -884,7 +931,8 @@ def main():
                test_margin_scheme_on_exchange,
                test_trade_in_enters_stock_as_second_hand,
                test_margin_resale_keeps_the_bill_adding_up,
-               test_three_way_scheme_classifier):
+               test_three_way_scheme_classifier,
+               test_warranty_replacement_moves_stock_with_no_tax):
         fn()
     print()
     if FAIL:

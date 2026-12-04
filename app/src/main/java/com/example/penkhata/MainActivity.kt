@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.78 · P3.2"
+const val APP_VERSION = "9.79 · P3.3"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "",
@@ -2538,6 +2538,15 @@ fun SchemeScreen() {
     var editing by remember { mutableStateOf<Scheme?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var schemesLoaded by remember { mutableStateOf(false) }
+    var showWarranty by remember { mutableStateOf(false) }
+    var wOut by remember { mutableStateOf("") }; var wOutModel by remember { mutableStateOf("") }
+    var wIn by remember { mutableStateOf("") }; var wInModel by remember { mutableStateOf("") }
+    var wBrand by remember { mutableStateOf("") }; var wCust by remember { mutableStateOf("") }
+    var wPhone by remember { mutableStateOf("") }; var wClaim by remember { mutableStateOf("") }
+    var wMsg by remember { mutableStateOf("") }
+    val warranty by produceState(initialValue = emptyList<WarrantyClaim>(), reload) {
+        value = withContext(Dispatchers.IO) { loadWarrantyClaims(ctx) }
+    }
     val reversal by produceState(initialValue = 0.0, reload) {
         value = withContext(Dispatchers.IO) { reversalDue(ctx, Long.MIN_VALUE, Long.MAX_VALUE) }
     }
@@ -2695,6 +2704,44 @@ fun SchemeScreen() {
             }) { Text("SAVE") } },
             dismissButton = { TextButton(onClick = { showForm = false; editing = null }) { Text("CANCEL") } })
     }
+
+    if(showWarranty) AlertDialog(
+        onDismissRequest = { showWarranty = false },
+        title = { Text("Record a warranty replacement") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 460.dp)) {
+            Text("The unit leaving stock is not a sale. No GST, no revenue, and the brand owes you one back.",
+                fontSize = 11.sp, color = Color.Gray)
+            OutlinedTextField(wOut, { wOut = it.filter { ch -> ch.isDigit() }.take(15) }, label={Text("IMEI leaving stock")},
+                modifier=Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(wOutModel, { wOutModel = it }, label={Text("Model going out")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(wIn, { wIn = it.filter { ch -> ch.isDigit() }.take(15) }, label={Text("IMEI of the replacement (if any)")},
+                modifier=Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(wInModel, { wInModel = it }, label={Text("Model coming back")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(wBrand, { wBrand = it }, label={Text("Brand")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(wClaim, { wClaim = it }, label={Text("Claim / ticket number")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(wCust, { wCust = it }, label={Text("Customer name")}, modifier=Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(wPhone, { wPhone = it.filter { ch -> ch.isDigit() }.take(10) }, label={Text("Customer phone")},
+                modifier=Modifier.fillMaxWidth(), singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+        } },
+        confirmButton = { TextButton(onClick = {
+            if(wOut.length < 15 || wOutModel.isBlank()) {
+                Toast.makeText(ctx, "The IMEI and model leaving stock are needed", Toast.LENGTH_LONG).show()
+            } else {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        saveWarrantyClaim(ctx, WarrantyClaim(0, wOut, wOutModel, wIn, wInModel, wBrand,
+                            wCust, wPhone, wClaim, System.currentTimeMillis(), false, ""))
+                    }
+                    wMsg = "Replacement recorded: " + wOutModel + " out of stock, no GST, brand owes you one."
+                    wOut = ""; wOutModel = ""; wIn = ""; wInModel = ""; wBrand = ""; wClaim = ""; wCust = ""; wPhone = ""
+                    showWarranty = false; reload++
+                }
+            }
+        }) { Text("SAVE") } },
+        dismissButton = { TextButton(onClick = { showWarranty = false }) { Text("CANCEL") } })
 
     if(showDrop) {
         var skuTxt by remember { mutableStateOf("") }
@@ -2904,6 +2951,28 @@ fun SchemeScreen() {
             Divider(color = Color(0x14000000))
         }
         if(!schemesLoaded) LoadingRow("Reading the schemes...")
+        Card(Modifier.fillMaxWidth().padding(top = 6.dp)) { Column(Modifier.padding(10.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("WARRANTY REPLACEMENTS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+                TextButton(onClick = { showWarranty = true },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text("RECORD ONE", fontSize = 11.sp, color = Color(0xFF2E7D32))
+                }
+            }
+            Text("A free replacement carries no GST and no credit reversal. It is neither a sale nor a deletion - it is this document.",
+                fontSize = 10.sp, color = Color.Gray)
+            if(wMsg.isNotBlank()) Text(wMsg, fontSize = 10.sp, color = Color(0xFF2E7D32), modifier = Modifier.padding(top = 3.dp))
+            val owing = warranty.count { !it.replenished }
+            if(owing > 0) {
+                Text("\u26a0 " + owing + " replacement(s) the brands still owe you", fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold, color = Color(0xFFB26A00), modifier = Modifier.padding(top = 4.dp))
+                warranty.filter { !it.replenished }.take(6).forEach { wc ->
+                    Text((wc.brand.ifBlank { "brand" }) + "  \u00b7  " + wc.outModel + "  \u00b7  " +
+                         (if(wc.claimNo.isBlank()) "no claim no." else wc.claimNo),
+                        fontSize = 10.sp, color = Color(0xFF465046))
+                }
+            }
+        } }
         if(reversal > 0.5 || promo > 0.5) Card(Modifier.fillMaxWidth().padding(top = 6.dp)) { Column(Modifier.padding(10.dp)) {
             Text("WHAT THE BRANDS HAVE SENT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
             if(reversal > 0.5) {
@@ -8849,6 +8918,61 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
 // rules, count what qualifies, and show what is earned but not yet claimed.
 data class SchemeSlab(val fromQty: Double, val toQty: Double, val perUnit: Double)
 data class SchemeModel(val modelCode: String, val modelName: String, val perUnit: Double)
+// A free replacement under warranty carries no GST and no credit reversal. Handing a customer a
+// unit from shelf stock used to force a choice between inventing a sale and deleting the stock row;
+// both are wrong. This is the document that is neither.
+data class WarrantyClaim(val id: Long, val outSerial: String, val outModel: String,
+                         val inSerial: String, val inModel: String, val brand: String,
+                         val customerName: String, val customerPhone: String, val claimNo: String,
+                         val ms: Long, val replenished: Boolean, val note: String)
+
+fun saveWarrantyClaim(ctx: Context, wc: WarrantyClaim): Long = try {
+    val w = db(ctx).writableDatabase
+    val ms = if(wc.ms > 0) wc.ms else System.currentTimeMillis()
+    val cv = android.content.ContentValues()
+    cv.put("outSerial", wc.outSerial.trim()); cv.put("outModel", wc.outModel.trim())
+    cv.put("inSerial", wc.inSerial.trim()); cv.put("inModel", wc.inModel.trim())
+    cv.put("brand", wc.brand.trim()); cv.put("customerName", wc.customerName.trim())
+    cv.put("customerPhone", wc.customerPhone.trim()); cv.put("claimNo", wc.claimNo.trim())
+    cv.put("ms", ms); cv.put("replenished", if(wc.replenished) 1 else 0); cv.put("note", wc.note)
+    val id = w.insertWithOnConflict("warranty_claims", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+
+    // the replacement leaves stock, and no bill is made: zero tax, zero revenue
+    if(wc.outSerial.isNotBlank()) {
+        try {
+            val cur = w.rawQuery("SELECT id, qty, imei FROM stock WHERE imei LIKE ?", arrayOf("%" + wc.outSerial.trim() + "%"))
+            var rowId = -1L; var qty = 0; var imeis = ""
+            cur.use { c -> if(c.moveToNext()) { rowId = c.getLong(0); qty = c.getInt(1); imeis = c.getString(2) ?: "" } }
+            if(rowId >= 0) {
+                val kept = imeis.split("\n").filter { it.trim().isNotEmpty() && it.trim() != wc.outSerial.trim() }
+                val nq = (qty - 1).coerceAtLeast(0)
+                if(nq <= 0) w.delete("stock", "id = ?", arrayOf(rowId.toString()))
+                else {
+                    val scv = android.content.ContentValues()
+                    scv.put("qty", nq); scv.put("imei", kept.joinToString("\n"))
+                    w.update("stock", scv, "id = ?", arrayOf(rowId.toString()))
+                }
+            }
+        } catch(e: Exception) { noteLoadError("warranty stock", e) }
+    }
+    id
+} catch(e: Exception) { noteLoadError("warranty", e); -1L }
+
+fun loadWarrantyClaims(ctx: Context): List<WarrantyClaim> {
+    val out = mutableListOf<WarrantyClaim>()
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT id,IFNULL(outSerial,''),IFNULL(outModel,''),IFNULL(inSerial,''),IFNULL(inModel,'')," +
+            "IFNULL(brand,''),IFNULL(customerName,''),IFNULL(customerPhone,''),IFNULL(claimNo,''),IFNULL(ms,0)," +
+            "IFNULL(replenished,0),IFNULL(note,'') FROM warranty_claims ORDER BY ms DESC", null).use { c ->
+            while(c.moveToNext()) out.add(WarrantyClaim(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
+                c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "",
+                c.getString(7) ?: "", c.getString(8) ?: "", c.getLong(9), c.getInt(10) != 0, c.getString(11) ?: ""))
+        }
+    } catch(e: Exception) { noteLoadError("warranty list", e) }
+    return out
+}
+
 // What the brand sends decides what the dealer must do. Three kinds, and only one of them
 // changes the tax.
 //   COMMERCIAL   a commercial credit note, no GST adjustment - do nothing, credit stays intact
@@ -10420,6 +10544,11 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 declaration INTEGER DEFAULT 0, ms INTEGER DEFAULT 0, resaleMs INTEGER DEFAULT 0,
                 resalePrice REAL DEFAULT 0, note TEXT DEFAULT '')""")
             safeExec(db, "CREATE INDEX IF NOT EXISTS idx_trade_imei ON trade_ins(imei)")
+            safeExec(db, """CREATE TABLE IF NOT EXISTS warranty_claims(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, outSerial TEXT DEFAULT '', outModel TEXT DEFAULT '',
+                inSerial TEXT DEFAULT '', inModel TEXT DEFAULT '', brand TEXT DEFAULT '',
+                customerName TEXT DEFAULT '', customerPhone TEXT DEFAULT '', claimNo TEXT DEFAULT '',
+                ms INTEGER DEFAULT 0, replenished INTEGER DEFAULT 0, note TEXT DEFAULT '')""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS dist_brands(distributor TEXT, brand TEXT, categories TEXT,
                 PRIMARY KEY(distributor, brand))""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS settlements(utr TEXT PRIMARY KEY, bank TEXT DEFAULT '',
