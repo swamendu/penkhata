@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.62 · dealerShare"
+const val APP_VERSION = "9.63 · lazy finance"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -3489,7 +3489,8 @@ fun FinanceScreen() {
     // the loan sheet and the bill behind it
     if(openBill != null) BillSheet(openBill!!, onClose = { openBill = null }, onChanged = { reload++ })
 
-    Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
+    LazyColumn(Modifier.padding(14.dp)) {
+        item { Column {
         Text("FINANCE", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(loans.size.toString() + " loan(s)  \u00b7  \u20b9" + inr(pending) + " awaited from lenders", fontSize = 12.sp, color = Color.Gray)
         Row(Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState())) {
@@ -3513,7 +3514,8 @@ fun FinanceScreen() {
                 fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
         }
         Spacer(Modifier.height(6.dp))
-        shown.forEach { f ->
+        } }
+        items(shown) { f ->
             Row(Modifier.fillMaxWidth().clickable { openLoan = f }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(f.lender.ifBlank { "Lender" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -3528,7 +3530,7 @@ fun FinanceScreen() {
             }
             Divider(color = Color(0x14000000))
         }
-        Spacer(Modifier.height(40.dp))
+        item { Spacer(Modifier.height(40.dp)) }
     }
 }
 
