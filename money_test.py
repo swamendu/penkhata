@@ -679,6 +679,42 @@ def test_rate_history_by_date():
     check("a blank HSN uses the product rate", rate_on("", change, 5.0), 5.0)
 
 
+def test_straddle_shows_the_credit_gap():
+    """Stock received at one rate and sold at another leaves a real input-credit gap.
+
+    From the build spec: ten units received at 28% and sold at 18% show the exact implied credit
+    for those ten units. A landing cost carries the tax inside it, so the tax in it is
+    cost * r / (100 + r).
+    """
+    def tax_inside(cost, rate):
+        return cost * rate / (100.0 + rate) if rate > 0 else 0.0
+
+    def straddle(cost, received, sold, units):
+        purchase = tax_inside(cost, received) * units
+        sale = tax_inside(cost, sold) * units
+        return purchase, sale, purchase - sale
+
+    # one unit at a landing cost of 10,000 carries 10000*28/128 = 2187.50 of tax at 28%
+    purchase, sale, gap = straddle(10000.0, 28.0, 18.0, 10)
+    check("ten units at 28% carry 21,875.00 of tax", round(purchase, 2), 21875.00)
+    check("the same ten at 18% carry 15,254.24", round(sale, 2), 15254.24)
+    check("the gap is the difference", round(gap, 2), 6620.76)
+    check("a rate cut leaves credit in excess", gap > 0, True)
+
+    # a rate rise leaves the shop short instead
+    purchase, sale, gap = straddle(10000.0, 18.0, 28.0, 10)
+    check("a rate rise leaves the shop short", gap < 0, True)
+    check("and the same size", round(abs(gap), 2), 6620.76)
+
+    # no change, no gap
+    purchase, sale, gap = straddle(10000.0, 18.0, 18.0, 10)
+    check("no change means no gap", round(gap, 2), 0.0)
+
+    # one unit at a time, to prove the per-unit figure
+    purchase, sale, gap = straddle(10000.0, 28.0, 18.0, 1)
+    check("one unit carries a tenth of it", round(gap, 2), 662.08)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -689,7 +725,8 @@ def main():
                test_cash_limit_section_186,
                test_the_two_mandatory_gates,
                test_price_history_closes_the_old_row,
-               test_rate_history_by_date):
+               test_rate_history_by_date,
+               test_straddle_shows_the_credit_gap):
         fn()
     print()
     if FAIL:

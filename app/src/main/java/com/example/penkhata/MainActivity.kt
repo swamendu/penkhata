@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.73 · P2.2"
+const val APP_VERSION = "9.74 · P2.3"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -2889,6 +2889,9 @@ fun MarginScreen() {
         }.timeInMillis
     }
     val monthLabel = remember(monthOffset) { SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(Date(monthStart)) }
+    val straddle by produceState(initialValue = emptyList<StraddleRow>(), monthStart) {
+        value = withContext(Dispatchers.IO) { loadStraddle(ctx, monthStart, monthEnd) }
+    }
     var marginLoaded by remember { mutableStateOf(false) }
     var marginTry by remember { mutableStateOf(0) }
     val report by produceState(initialValue = MarginReport(), monthStart, marginTry) {
@@ -2944,6 +2947,34 @@ fun MarginScreen() {
             if(report.sales > 0) Text("That is " + String.format("%.1f", report.net * 100.0 / report.sales) + "% of sales.",
                 fontSize = 11.sp, color = Color.Gray)
         }}
+
+        if(straddle.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(top = 8.dp)) { Column(Modifier.padding(10.dp)) {
+            Text("\u26a0 STRADDLE - SOLD ACROSS A RATE CHANGE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB26A00))
+            Text("Stock received at one rate and sold at another leaves a real input-credit gap. It posts nothing; it is a number to know.",
+                fontSize = 10.sp, color = Color.Gray)
+            Spacer(Modifier.height(6.dp))
+            straddle.take(12).forEach { r ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(r.model.ifBlank { "\u2014" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(r.units.toString() + " unit(s)  \u00b7  received at " + inr(r.receivedRate) + "%  \u00b7  sold at " + inr(r.soldRate) + "%",
+                            fontSize = 9.sp, color = Color.Gray)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text((if(r.gap < 0) "\u2212\u20b9" else "\u20b9") + inr(Math.abs(r.gap)), fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold, color = if(r.gap < 0) Color.Red else Color(0xFF2E7D32))
+                        Text("credit " + (if(r.gap < 0) "short" else "extra"), fontSize = 9.sp, color = Color.Gray)
+                    }
+                }
+            }
+            if(straddle.size > 12) Text("and " + (straddle.size - 12) + " more this month", fontSize = 10.sp, color = Color.Gray)
+            Divider(Modifier.padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                Text("Total gap", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text((if(straddle.sumOf { it.gap } < 0) "\u2212\u20b9" else "\u20b9") + inr(Math.abs(straddle.sumOf { it.gap })),
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB26A00))
+            }
+        } }
 
         if(report.noCost > 0) Card(Modifier.fillMaxWidth().padding(top = 8.dp)) { Row(Modifier.padding(10.dp)) {
             Text("\u26a0 " + report.noCost + " of " + report.bills + " bills carry no cost, so their margin shows as 100%. " +
@@ -8883,6 +8914,47 @@ fun parsePriceList(all: List<List<String>>): PricePlan {
     }
     if(rows.isEmpty()) return PricePlan(error = "The sheet has a header but no priced rows under it.")
     return PricePlan(rows, 0, 0, noCode)
+}
+
+// Stock received before a rate change and sold after it leaves a real input-credit mismatch: the
+// credit taken on the purchase is more, or less, than the tax charged on the sale. This report
+// names those units and the gap. It posts nothing.
+data class StraddleRow(val model: String, val units: Int, val receivedRate: Double, val soldRate: Double,
+                       val purchaseTax: Double, val saleTax: Double, val gap: Double)
+
+fun loadStraddle(ctx: Context, fromMs: Long, toMs: Long): List<StraddleRow> {
+    val buckets = LinkedHashMap<String, MutableList<Double>>()   // model|received|sold -> totals
+    try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT IFNULL(l.model,''), IFNULL(l.hsn,''), IFNULL(l.gstRate,0), IFNULL(u.cost,0), IFNULL(u.billMs,0) " +
+            "FROM units u JOIN grn_lines l ON l.id = u.lineId " +
+            "WHERE u.status = 'SOLD' AND u.billMs >= ? AND u.billMs < ?",
+            arrayOf(fromMs.toString(), toMs.toString())).use { c ->
+            while(c.moveToNext()) {
+                val model = c.getString(0) ?: ""
+                val hsn = c.getString(1) ?: ""
+                val received = c.getDouble(2)
+                val cost = c.getDouble(3)
+                val billMs = c.getLong(4)
+                // the rate charged on the sale is the one in force for that HSN on the bill's date
+                val sold = rateOn(ctx, hsn, billMs, received)
+                if(Math.abs(sold - received) < 0.01) continue
+                // cost is a landing price, so the tax inside it is cost * r / (100 + r)
+                val purchaseTax = if(received > 0) cost * received / (100.0 + received) else 0.0
+                val saleTax = if(sold > 0) cost * sold / (100.0 + sold) else 0.0
+                val key = model + "|" + received + "|" + sold
+                val row = buckets.getOrPut(key) { mutableListOf(0.0, 0.0, 0.0) }
+                row[0] += 1.0; row[1] += purchaseTax; row[2] += saleTax
+            }
+        }
+    } catch(e: Exception) { noteLoadError("straddle", e) }
+    return buckets.map { (k, v) ->
+        val parts = k.split("|")
+        StraddleRow(parts.getOrElse(0) { "" }, v[0].toInt(),
+            parts.getOrElse(1) { "0" }.toDoubleOrNull() ?: 0.0,
+            parts.getOrElse(2) { "0" }.toDoubleOrNull() ?: 0.0,
+            v[1], v[2], v[1] - v[2])
+    }.sortedByDescending { Math.abs(it.gap) }
 }
 
 // The GST rate in force for an HSN on a given day. Where no history exists for that code the
