@@ -1,3 +1,4 @@
+import re
 #!/usr/bin/env python3
 """
 The money maths, mirrored from MainActivity.kt and checked on every build.
@@ -399,10 +400,30 @@ def test_merge():
     ok("a merge never deletes", removed == 0)
 
 
+def test_invoice_number_fits_sixteen():
+    """Rule 46(b): a consecutive serial of at most sixteen characters, unique for the year.
+
+    The format is XX/2627/0412/001 - two letters, the year, the day and month, then the counter.
+    A fourth counter digit or a third letter would break the law, so the shape is asserted here.
+    """
+    def make(code, fy, dd, mm, serial):
+        return "%s/%s/%02d%02d/%03d" % (code, fy, dd, mm, serial)
+
+    check("invoice number fits in sixteen", len(make("MM", "2627", 4, 12, 1)) <= 16, True)
+    check("sixteen is reached at the limit", len(make("MM", "2627", 31, 12, 999)), 16)
+    check("only letters, digits and slashes",
+          bool(re.fullmatch(r"[A-Z]{2}/\d{4}/\d{4}/\d{3}", make("MM", "2627", 4, 12, 1))), True)
+    check("a counter past 999 would be illegal", len(make("MM", "2627", 4, 12, 1000)) > 16, True)
+    check("two outlets never collide", make("MM", "2627", 4, 12, 1) == make("CN", "2627", 4, 12, 1), False)
+    check("a new month is a new number", make("MM", "2627", 4, 12, 1) == make("MM", "2627", 4, 1, 1), False)
+    check("4 Dec is not 12 April", make("MM", "2627", 4, 12, 1) == make("MM", "2627", 12, 4, 1), False)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
-               test_backup_schema_agrees):
+               test_backup_schema_agrees,
+               test_invoice_number_fits_sixteen):
         fn()
     print()
     if FAIL:

@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.64 · grn lazy"
+const val APP_VERSION = "9.65 · invoice no"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -217,7 +217,9 @@ fun clearCrashLog(ctx: Context) { try { crashLogFile(ctx).delete() } catch(e: Ex
 
 // ---------------------------------------------------------------- outlets and people
 data class Branch(val code: String, val name: String, val address: String, val pincode: String,
-                  val gstin: String, val phone: String, val state: String, val series: String, val nextSerial: Int)
+                  val gstin: String, val phone: String, val state: String, val series: String, val nextSerial: Int,
+                  // the two letters that begin every invoice number, and the month the counter is in
+                  val invCode: String = "", val serialMonth: String = "")
 data class Person(val id: Long, val name: String, val role: String, val branch: String, val phone: String, val active: Boolean)
 
 // Single outlet is the common case and should look like it: one shop, one counter, no
@@ -298,9 +300,10 @@ fun askOutletMode(prefs: android.content.SharedPreferences): Boolean = !prefs.co
 fun loadBranches(ctx: Context): List<Branch> {
     val out = mutableListOf<Branch>()
     try {
-        db(ctx).readableDatabase.rawQuery("SELECT code,name,address,pincode,gstin,phone,state,series,nextSerial FROM branches ORDER BY code", null).use { c ->
+        db(ctx).readableDatabase.rawQuery("SELECT code,name,address,pincode,gstin,phone,state,series,nextSerial,invCode,serialMonth FROM branches ORDER BY code", null).use { c ->
             while(c.moveToNext()) out.add(Branch(c.getString(0) ?: "", c.getString(1) ?: "", c.getString(2) ?: "", c.getString(3) ?: "",
-                c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "", c.getString(7) ?: "", c.getInt(8)))
+                c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "", c.getString(7) ?: "", c.getInt(8),
+                c.getString(9) ?: "", c.getString(10) ?: ""))
         }
     } catch(e: Exception) { }
     return out
@@ -310,6 +313,7 @@ fun saveBranch(ctx: Context, b: Branch) {
     cv.put("code", b.code); cv.put("name", b.name); cv.put("address", b.address); cv.put("pincode", b.pincode)
     cv.put("gstin", b.gstin); cv.put("phone", b.phone); cv.put("state", b.state); cv.put("series", b.series)
     cv.put("nextSerial", b.nextSerial)
+    cv.put("invCode", b.invCode); cv.put("serialMonth", b.serialMonth)
     db(ctx).writableDatabase.insertWithOnConflict("branches", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
 }
 // First run on an existing install: make a branch out of whatever Settings already holds.
@@ -1145,27 +1149,48 @@ fun activeBranchCode(prefs: android.content.SharedPreferences): String = prefs.g
 fun activePerson(prefs: android.content.SharedPreferences): String = prefs.getString("activePerson", "Owner") ?: "Owner"
 fun activeRole(prefs: android.content.SharedPreferences): String = prefs.getString("activeRole", "OWNER") ?: "OWNER"
 
-// Numbers are per outlet and series, so two shops can both have 00001 without colliding.
+// Rule 46(b): a consecutive serial, at most sixteen characters, unique for the financial year.
+// XX/2627/0412/001 - the outlet, the year, the day and month, then a counter that restarts monthly.
+// That is 2+1+4+1+4+1+3 = 16 exactly, which is why the counter cannot grow a fourth digit.
+fun invoiceCodeOf(b: Branch, prefs: android.content.SharedPreferences): String {
+    val chosen = b.invCode.uppercase(Locale.ENGLISH).filter { it in 'A'..'Z' }
+    if(chosen.length == 2) return chosen
+    // nothing chosen yet: suggest the initials, and let the owner change them in Settings
+    val src = b.name.trim().ifBlank { (prefs.getString("sName", "") ?: "").trim() }
+    val words = src.split(' ', ',', '-', '&', '.').map { it.trim() }.filter { it.isNotBlank() }
+    val letters = (if(words.size >= 2) "" + words[0].first() + words[1].first()
+                   else words.joinToString("").filter { it.isLetter() }.take(2))
+        .uppercase(Locale.ENGLISH).filter { it in 'A'..'Z' }
+    return if(letters.length == 2) letters else "IN"
+}
+
+fun serialMonthKey(): String {
+    val c = Calendar.getInstance()
+    return String.format("%02d%02d", c.get(Calendar.YEAR) % 100, c.get(Calendar.MONTH) + 1)
+}
+
+// Empty means the month's counter has run out. The caller must refuse to bill, not invent a number.
 fun nextInvoiceNo(ctx: Context, prefs: android.content.SharedPreferences): String {
     val branches = loadBranches(ctx)
     val b = branches.firstOrNull { it.code == activeBranchCode(prefs) } ?: branches.firstOrNull()
-    if(b == null) {
-        val prefix = (prefs.getString("sPrefix", "") ?: "").trim().ifEmpty { "INV" }
-        return "$prefix/${fyLabel()}/" + String.format("%03d", prefInt(prefs, "nextInv", 1))
-    }
-    val n = String.format("%05d", b.nextSerial)
-    // MAIN is the placeholder the app invents when it has no outlet yet; a single-outlet
-    // shop should see its own firm prefix, never that
-    val firmPrefix = (prefs.getString("sPrefix", "") ?: "").trim()
-    val code = if(b.code.isBlank() || b.code.equals("MAIN", true)) firmPrefix.ifEmpty { "INV" } else b.code
-    return if(b.series.isBlank()) "$code/${fyLabel()}/$n" else "$code/${b.series}/$n"
+    val fy4 = fyLabel().replace("-", "")
+    val c = Calendar.getInstance()
+    val ddmm = String.format("%02d%02d", c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1)
+    val key = serialMonthKey()
+    val serial = if(b != null && b.serialMonth == key) b.nextSerial else 1
+    if(serial > 999) return ""
+    val code2 = if(b != null) invoiceCodeOf(b, prefs) else "IN"
+    return code2 + "/" + fy4 + "/" + ddmm + "/" + String.format("%03d", serial)
 }
+
 fun bumpInvoiceNo(ctx: Context, prefs: android.content.SharedPreferences) {
     try {
         val branches = loadBranches(ctx)
         val b = branches.firstOrNull { it.code == activeBranchCode(prefs) } ?: branches.firstOrNull() ?: return
-        saveBranch(ctx, b.copy(nextSerial = b.nextSerial + 1))
-    } catch(e: Exception) { }
+        val key = serialMonthKey()
+        val next = if(b.serialMonth == key) b.nextSerial + 1 else 1
+        saveBranch(ctx, b.copy(nextSerial = next, serialMonth = key))
+    } catch(e: Exception) { noteLoadError("invoice number", e) }
 }
 
 // A schema statement that fails must not take the rest of the schema with it. The customers table
@@ -4047,6 +4072,7 @@ fun InvoiceScreen(isQuote: Boolean) {
     var offReload by remember { mutableStateOf(0) }
     val sellerState = prefs.getString("sState", "21") ?: "21"
     var invNo by rememberSaveable { mutableStateOf(nextInvoiceNo(ctx, prefs)) }
+    val invFull = invNo.isBlank()
     var date by rememberSaveable { mutableStateOf(SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())) }
     var payMode by rememberSaveable { mutableStateOf("") }; var delNote by rememberSaveable { mutableStateOf("") }
     var bName by rememberSaveable { mutableStateOf("") }
@@ -4153,6 +4179,8 @@ fun InvoiceScreen(isQuote: Boolean) {
         }
         Card(Modifier.padding(vertical=5.dp)) { Column(Modifier.padding(10.dp)) {
             OutlinedTextField(invNo, {invNo=it}, label={Text("Inv No")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
+            if(invFull) Text("\u26a0 This month's counter is full (999 bills). Change the outlet code or start a new series before billing - the number must not reach seventeen characters.",
+                fontSize = 11.sp, color = Color.Red)
             OutlinedTextField(date, {date=it}, label={Text("Date")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             Row { OutlinedTextField(payMode, {payMode=it}, label={Text("Pay Mode")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })); Spacer(Modifier.width(5.dp)); OutlinedTextField(delNote, {delNote=it}, label={Text("Delivery Note")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) })) }
             Text(if(autoPayMode.isBlank()) "Pay Mode fills itself from Cash / UPI / Card below" else "Pay Mode: $autoPayMode", fontSize=12.sp, color=Color(0xFF2E7D32))
@@ -7137,7 +7165,8 @@ fun monthlySales(ctx: Context, months: Int): List<Pair<String, Double>> {
             Toast.makeText(ctx, "Restore failed: " + (e.message ?: "unknown error"), Toast.LENGTH_LONG).show()
         }
     }
-    var sName by remember{mutableStateOf(prefs.getString("sName","")?:"")}; var sState by remember{mutableStateOf(prefs.getString("sState","21")?:"21")}; var sPrefix by remember{mutableStateOf(prefs.getString("sPrefix","INV")?:"INV")}; var sAddr1 by remember{mutableStateOf(prefs.getString("sAddr1","")?:(prefs.getString("sAddr","")?:"").lineSequence().firstOrNull()?.trim()?:"")}; var sAddr2 by remember{mutableStateOf(prefs.getString("sAddr2","")?:(prefs.getString("sAddr","")?:"").lineSequence().drop(1).joinToString(" ").trim())}; var sPhone by remember{mutableStateOf(prefs.getString("sPhone","")?:"")}; var sEmail by remember{mutableStateOf(prefs.getString("sEmail","")?:"")}; var sLandmark by remember{mutableStateOf(prefs.getString("sLandmark","")?:"")}; var sPincode by remember{mutableStateOf(prefs.getString("sPincode","")?:"")}; var sUpi by remember{mutableStateOf(prefs.getString("sUpi","")?:"")}; var sGst by remember{mutableStateOf(prefs.getString("sGst","")?:"")}; var sBank by remember{mutableStateOf(prefs.getString("sBank","")?:"")}; var sIfsc by remember{mutableStateOf(prefs.getString("sIfsc","")?:"")}; var sJuris by remember{mutableStateOf(prefs.getString("sJuris","")?:"")}; var defTax by remember{mutableStateOf(prefs.getString("defTax","18")?:"18")}; var pendingPerson by remember { mutableStateOf<Person?>(null) }; var editPerson by remember { mutableStateOf<Person?>(null) }; var editName by remember { mutableStateOf("") }; var editRole by remember { mutableStateOf("") }; var editPhone by remember { mutableStateOf("") }; var editBranch by remember { mutableStateOf<Branch?>(null) }; var editCode by remember { mutableStateOf("") }; var editBName by remember { mutableStateOf("") }; var editSeries by remember { mutableStateOf("") }; var editGstin by remember { mutableStateOf("") }; var editNext by remember { mutableStateOf("1") }; var rolePin by remember { mutableStateOf("") }; var newPerson by remember{mutableStateOf("")}; var newRole by remember{mutableStateOf("MANAGER")}; var newPin by remember{mutableStateOf("")}; Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())){        Text("SETTINGS", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    var sName by remember{mutableStateOf(prefs.getString("sName","")?:"")}; var sState by remember{mutableStateOf(prefs.getString("sState","21")?:"21")}; var sPrefix by remember{mutableStateOf(prefs.getString("sPrefix","INV")?:"INV")}; var sAddr1 by remember{mutableStateOf(prefs.getString("sAddr1","")?:(prefs.getString("sAddr","")?:"").lineSequence().firstOrNull()?.trim()?:"")}; var sAddr2 by remember{mutableStateOf(prefs.getString("sAddr2","")?:(prefs.getString("sAddr","")?:"").lineSequence().drop(1).joinToString(" ").trim())}; var sPhone by remember{mutableStateOf(prefs.getString("sPhone","")?:"")}; var sEmail by remember{mutableStateOf(prefs.getString("sEmail","")?:"")}; var sLandmark by remember{mutableStateOf(prefs.getString("sLandmark","")?:"")}; var sPincode by remember{mutableStateOf(prefs.getString("sPincode","")?:"")}; var sUpi by remember{mutableStateOf(prefs.getString("sUpi","")?:"")}; var sGst by remember{mutableStateOf(prefs.getString("sGst","")?:"")}; var sBank by remember{mutableStateOf(prefs.getString("sBank","")?:"")}; var sIfsc by remember{mutableStateOf(prefs.getString("sIfsc","")?:"")}; var sJuris by remember{mutableStateOf(prefs.getString("sJuris","")?:"")}; var defTax by remember{mutableStateOf(prefs.getString("defTax","18")?:"18")}; var pendingPerson by remember { mutableStateOf<Person?>(null) }; var editPerson by remember { mutableStateOf<Person?>(null) }; var editName by remember { mutableStateOf("") }; var editRole by remember { mutableStateOf("") }; var editPhone by remember { mutableStateOf("") }; var editBranch by remember { mutableStateOf<Branch?>(null) }; var editCode by remember { mutableStateOf("") }; var editBName by remember { mutableStateOf("") }; var editSeries by remember { mutableStateOf("") }
+    var editInvCode by remember { mutableStateOf("") }; var editGstin by remember { mutableStateOf("") }; var editNext by remember { mutableStateOf("1") }; var rolePin by remember { mutableStateOf("") }; var newPerson by remember{mutableStateOf("")}; var newRole by remember{mutableStateOf("MANAGER")}; var newPin by remember{mutableStateOf("")}; Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())){        Text("SETTINGS", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         var settingsTab by rememberSaveable { mutableStateOf(startTab) }
         var textSizeKey by remember { mutableStateOf(0) }
         var backupUnlocked by remember { mutableStateOf(false) }
@@ -7197,6 +7226,7 @@ Card(Modifier.padding(vertical=5.dp)){Column(Modifier.padding(10.dp)){
                         Text(b.series + " \u00b7 next " + String.format("%05d", b.nextSerial), fontSize=11.sp, color=Color.Gray)
                         Text("  \u270e", fontSize=15.sp, modifier=Modifier.clickable {
                             editBranch = b; editCode = b.code; editBName = b.name; editSeries = b.series; editGstin = b.gstin; editNext = b.nextSerial.toString()
+                            editInvCode = invoiceCodeOf(b, prefs)
                         })
                     }
                 }
@@ -7456,21 +7486,32 @@ Card(Modifier.padding(vertical=6.dp)){Column(Modifier.padding(10.dp)){
                 Spacer(Modifier.width(4.dp))
                 OutlinedTextField(editSeries, {editSeries=it}, label={Text("Series")}, modifier=Modifier.weight(1f), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                OutlinedTextField(editInvCode, { v -> editInvCode = v.uppercase().filter { it in 'A'..'Z' }.take(2) },
+                    label={Text("Invoice code")}, modifier=Modifier.weight(0.45f), singleLine = true,
+                    supportingText = { Text("2 letters", fontSize = 9.sp) })
+                Spacer(Modifier.width(6.dp))
+                Text("Begins every bill number, e.g. " + (editInvCode.ifBlank { "MM" }) + "/2627/0412/001. It cannot change once bills are issued.",
+                    fontSize = 10.sp, color = Color.Gray, modifier = Modifier.weight(0.55f))
+            }
             OutlinedTextField(editBName, {editBName=it}, label={Text("Outlet name")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             OutlinedTextField(editGstin, {editGstin=it}, label={Text("GSTIN")}, modifier=Modifier.fillMaxWidth(), keyboardOptions=KeyboardOptions(imeAction=ImeAction.Next), keyboardActions=KeyboardActions(onNext={ focusManager.moveFocus(FocusDirection.Down) }))
             OutlinedTextField(editNext, {editNext=it}, label={Text("Next invoice number")}, modifier=Modifier.fillMaxWidth(),
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number, imeAction=ImeAction.Done))
-            val previewCode = editCode.trim().ifBlank { "CODE" }
-            val previewSeries = editSeries.trim()
-            val previewNo = String.format("%05d", editNext.toIntOrNull() ?: 1)
-            Text("Next bill: " + (if(previewSeries.isBlank()) previewCode + "/" + fyLabel() + "/" + previewNo else previewCode + "/" + previewSeries + "/" + previewNo),
-                fontSize=11.sp, color=Color(0xFF2E7D32))
+            // the preview must show the number that will actually be printed, in the new shape
+            val pvCode = editInvCode.uppercase().filter { it in 'A'..'Z' }.take(2).ifBlank { "IN" }
+            val pvCal = Calendar.getInstance()
+            val pvDdmm = String.format("%02d%02d", pvCal.get(Calendar.DAY_OF_MONTH), pvCal.get(Calendar.MONTH) + 1)
+            val pvSerial = if(editBranch?.serialMonth == serialMonthKey()) (editNext.toIntOrNull() ?: 1) else 1
+            val pvNo = pvCode + "/" + fyLabel().replace("-", "") + "/" + pvDdmm + "/" + String.format("%03d", pvSerial)
+            Text("Next bill: " + pvNo + "  (" + pvNo.length + " of 16 characters)",
+                fontSize=11.sp, color= if(pvNo.length > 16) Color.Red else Color(0xFF2E7D32))
         } },
         confirmButton = { TextButton(onClick = {
             val b0 = editBranch
             if(b0 != null && editCode.isNotBlank()) {
                 scope.launch {
-                    withContext(Dispatchers.IO) { saveBranch(ctx, b0.copy(code = editCode.trim(), name = editBName.trim(), series = editSeries.trim(), gstin = editGstin.trim(), nextSerial = editNext.toIntOrNull() ?: b0.nextSerial)) }
+                    withContext(Dispatchers.IO) { saveBranch(ctx, b0.copy(invCode = editInvCode.uppercase().filter { it in 'A'..'Z' }.take(2), code = editCode.trim(), name = editBName.trim(), series = editSeries.trim(), gstin = editGstin.trim(), nextSerial = editNext.toIntOrNull() ?: b0.nextSerial)) }
                     prefs.edit().putString("activeBranch", editCode.trim()).apply()
                     editBranch = null; onDataChanged()
                 }
@@ -7653,6 +7694,11 @@ fun convertQuoteToInvoice(ctx: Context, quoteMs: Long): File? {
     val calc = computeBill(lines, bd, exch, cash, upi, card, seller.state, buyer.state, discountDivisor(ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)))
     val prefs = ctx.getSharedPreferences("penkhata_data", Context.MODE_PRIVATE)
     val invNo = nextInvoiceNo(ctx, prefs)
+    if(invNo.isBlank()) {
+        android.widget.Toast.makeText(ctx, "This month's invoice counter is full (999). Change the outlet code or start a new series before billing.",
+            android.widget.Toast.LENGTH_LONG).show()
+        return null
+    }
     val dateStr = SimpleDateFormat("dd-MMM-yyyy", Locale.ENGLISH).format(Date())
     val ms = System.currentTimeMillis()
     saveInvoiceData(ctx, ms, false, invNo, dateStr, o.optString("payMode"), o.optString("delNote"), buyer, seller,
@@ -7950,7 +7996,7 @@ fun snoozeOffDevice(ctx: Context) {
 // what it owes, what it lent, what it is owed, and which schemes it is chasing.
 val BACKUP_TABLES: List<Pair<String, List<String>>> = listOf(
     // the master data first: a restore that loses the catalogue is a shop that cannot bill
-    "branches" to listOf("code","name","address","pincode","gstin","phone","state","series","nextSerial"),
+    "branches" to listOf("code","name","address","pincode","gstin","phone","state","series","nextSerial","invCode","serialMonth"),
     "people" to listOf("id","name","role","branch","phone","active"),
     "brands" to listOf("id","name"),
     "categories" to listOf("id","name"),
@@ -9560,6 +9606,8 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
         healColumns(db, "schemes", listOf(
             "planNo" to "TEXT DEFAULT ''", "dealerShare" to "REAL DEFAULT 0", "needsImei" to "INTEGER DEFAULT 0",
             "noCombine" to "TEXT DEFAULT ''", "settleBy" to "TEXT DEFAULT 'Credit note'"))
+        healColumns(db, "branches", listOf(
+            "invCode" to "TEXT DEFAULT ''", "serialMonth" to "TEXT DEFAULT ''"))
         healColumns(db, "finance", listOf(
             "settlementUtr" to "TEXT DEFAULT ''", "receivedAmt" to "REAL DEFAULT 0", "settledDate" to "TEXT DEFAULT ''"))
         healColumns(db, "bills", listOf(
