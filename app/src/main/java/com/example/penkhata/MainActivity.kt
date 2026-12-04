@@ -96,17 +96,20 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.76 · P3.1b"
+const val APP_VERSION = "9.77 · P3.1c"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
-                   val brand: String = "", val cls: String = "")
+                   val brand: String = "", val cls: String = "",
+                   // a phone taken in trade: this is the buyback, and tax falls only on the margin
+                   val marginCost: Double = 0.0)
 val InvItemListSaver: Saver<List<InvItem>, String> = Saver(
-    save = { list -> list.joinToString("\u0002") { "${it.desc}\u0001${it.serial}\u0001${it.hsn}\u0001${it.qty}\u0001${it.rate}\u0001${it.unit}\u0001${it.taxRate}\u0001${it.discount}\u0001${it.brand}\u0001${it.cls}" } },
+    save = { list -> list.joinToString("\u0002") { "${it.desc}\u0001${it.serial}\u0001${it.hsn}\u0001${it.qty}\u0001${it.rate}\u0001${it.unit}\u0001${it.taxRate}\u0001${it.discount}\u0001${it.brand}\u0001${it.cls}\u0001${it.marginCost}" } },
     restore = { s ->
         if(s.isEmpty()) emptyList() else s.split("\u0002").mapNotNull { row ->
             val f = row.split("\u0001")
             if(f.size < 7) null else InvItem(f[0], f[1], f[2], f[3].toDoubleOrNull() ?: 0.0, f[4].toDoubleOrNull() ?: 0.0, f[5], f[6].toDoubleOrNull() ?: 18.0,
-                if(f.size > 7) f[7].toDoubleOrNull() ?: 0.0 else 0.0, f.getOrNull(8) ?: "", f.getOrNull(9) ?: "")
+                if(f.size > 7) f[7].toDoubleOrNull() ?: 0.0 else 0.0, f.getOrNull(8) ?: "", f.getOrNull(9) ?: "",
+                f.getOrNull(10)?.toDoubleOrNull() ?: 0.0)
         }
     }
 )
@@ -134,7 +137,9 @@ data class BillCalc(
     val roundOff: Double, val grand: Double, val exchange: Double, val discountDivisor: Boolean,
     val cash: Double, val upi: Double, val card: Double, val paid: Double, val balance: Double,
     val interState: Boolean,
-    val financed: Double = 0.0
+    val financed: Double = 0.0,
+    // the buyback inside a margin-scheme sale: part of the price, not part of the taxable value
+    val marginBuyback: Double = 0.0
 )
 
 // Single place where a bill is added up, so the screen and the PDF can never disagree.
@@ -157,14 +162,24 @@ fun discountAmount(gross: Double, discPct: Double, divisor: Boolean): Double =
 
 fun computeBill(items: List<InvItem>, billDiscount: Double, exchange: Double, cash: Double, upi: Double, card: Double,
                 sellerState: String, buyerState: String, divisor: Boolean = true, financed: Double = 0.0): BillCalc {
-    var gross = 0.0; var itemDisc = 0.0; var taxable = 0.0; var tax = 0.0
+    var gross = 0.0; var itemDisc = 0.0; var taxable = 0.0; var tax = 0.0; var buyback = 0.0
     for(it in items) {
         val g = it.qty * it.rate
         val net = netAfterDiscount(g, it.discount, divisor)
         val d = g - net
         val tr = it.taxRate.coerceIn(0.0, 100.0)
-        val base = net / (1 + tr / 100.0)
-        gross += g; itemDisc += d; taxable += base; tax += (net - base)
+        if(it.marginCost > 0.004) {
+            // a phone taken in trade: tax falls on the margin alone, and only when it is positive.
+            // The buyback is part of what the customer pays but is not part of the taxable value.
+            val bb = it.marginCost.coerceAtMost(net)
+            val marginInc = (net - bb).coerceAtLeast(0.0)
+            val base = marginInc / (1 + tr / 100.0)
+            buyback += bb
+            gross += g; itemDisc += d; taxable += base; tax += (marginInc - base)
+        } else {
+            val base = net / (1 + tr / 100.0)
+            gross += g; itemDisc += d; taxable += base; tax += (net - base)
+        }
     }
     val bd = billDiscount.coerceIn(0.0, taxable + tax)
     // The bill discount is spread over taxable value and tax in proportion, so the
@@ -182,7 +197,7 @@ fun computeBill(items: List<InvItem>, billDiscount: Double, exchange: Double, ca
     return BillCalc(gross, itemDisc, bd, taxableAfter, 
         if(interState) 0.0 else taxAfter / 2, if(interState) 0.0 else taxAfter / 2, if(interState) taxAfter else 0.0, taxAfter,
         roundOff, grand, exchange, divisor, cash, upi, card, paid, grand - paid - financed.coerceAtLeast(0.0), interState,
-        financed.coerceAtLeast(0.0))
+        financed.coerceAtLeast(0.0), buyback)
 }
 
 fun fmt(v: Double): String = String.format("%.2f", v)
@@ -4791,9 +4806,11 @@ fun InvoiceScreen(isQuote: Boolean) {
                     // fallback, which is what an old product without an HSN will use
                     val typedRate = (iTax.toDoubleOrNull() ?: 18.0).coerceIn(0.0, 100.0)
                     val lineRate = rateOn(ctx, iHsn, System.currentTimeMillis(), typedRate)
+                    // if this serial came in as a trade-in, tax falls on the margin alone
+                    val lineMarginCost = tradeInBuyback(ctx, iSerial)
                     items = items + InvItem(iDesc, iSerial, iHsn, iQty.toDoubleOrNull() ?: 1.0, iRate.toDoubleOrNull() ?: 0.0, iUnit,
                         lineRate, (iDisc.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
-                        iBrand, iCls)
+                        iBrand, iCls, lineMarginCost)
                     iDesc=""; iSerial=""; iQty="1"; iRate=""; iDisc="0"; iBrand=""; iCls=""
                 }
             }, modifier=Modifier.fillMaxWidth().padding(top=5.dp)) { Text("ADD") }
@@ -4905,6 +4922,10 @@ fun InvoiceScreen(isQuote: Boolean) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Gross Value"); Text("\u20b9${fmt(calc.gross)}") }
             val shownDiscount = calc.itemDiscount + calc.billDiscount
             if(shownDiscount>0.004) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Less Discount"); Text("-\u20b9${fmt(shownDiscount)}") }
+            if(calc.marginBuyback > 0.004) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                Text("Less buyback (not taxable)", fontSize = 12.sp, color = Color(0xFFB26A00))
+                Text("\u20b9${fmt(calc.marginBuyback)}", color = Color(0xFFB26A00))
+            }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Taxable Value"); Text("\u20b9${fmt(calc.taxable)}") }
             if(calc.interState) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("IGST"); Text("\u20b9${fmt(calc.igst)}") }
             else { Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("CGST"); Text("\u20b9${fmt(calc.cgst)}") }; Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("SGST"); Text("\u20b9${fmt(calc.sgst)}") } }
@@ -9114,6 +9135,16 @@ fun saveTradeIn(ctx: Context, t: TradeIn): Long = try {
     ms
 } catch(e: Exception) { noteLoadError("trade-in", e); -1L }
 
+// The buyback for a serial, if that phone came in as a trade-in. Zero means ordinary stock.
+fun tradeInBuyback(ctx: Context, imei: String): Double {
+    val k = imei.trim()
+    if(k.length < 6) return 0.0
+    return try {
+        db(ctx).readableDatabase.rawQuery("SELECT IFNULL(buyback,0) FROM trade_ins WHERE imei = ? LIMIT 1",
+            arrayOf(k)).use { c -> if(c.moveToNext()) c.getDouble(0) else 0.0 }
+    } catch(e: Exception) { 0.0 }
+}
+
 fun loadTradeIns(ctx: Context): List<TradeIn> {
     val out = mutableListOf<TradeIn>()
     try {
@@ -11352,6 +11383,7 @@ fun createPdf(ctx: Context, isQuote: Boolean, invNo: String, date: String, payMo
     totalRows.add("Gross Value" to fmt(calc.gross))
     val totalDiscount=calc.itemDiscount+calc.billDiscount
     if(totalDiscount>0.004) totalRows.add("Less Discount" to "-"+fmt(totalDiscount))
+    if(calc.marginBuyback > 0.004) totalRows.add("Less buyback (not taxable)" to fmt(calc.marginBuyback))
     totalRows.add("Taxable Value" to fmt(calc.taxable))
     if(calc.interState) totalRows.add("IGST" to fmt(calc.igst))
     else { totalRows.add("CGST" to fmt(calc.cgst)); totalRows.add("SGST" to fmt(calc.sgst)) }

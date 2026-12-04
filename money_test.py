@@ -780,6 +780,62 @@ def test_trade_in_enters_stock_as_second_hand():
     check("ordinary stock is not margin-eligible", ordinary["marginScheme"], 0)
 
 
+def test_margin_resale_keeps_the_bill_adding_up():
+    """A margin-scheme sale taxes only the margin, so the invoice's own identity changes.
+
+    Normally taxable + tax = total. For a margin sale the buyback is part of what the customer
+    pays but is not taxable, so the rows must read:
+
+        Gross - Discount - Buyback = Taxable Value + CGST + SGST
+
+    If the buyback were not shown, the printed rows would not add to the total and the invoice
+    would be a defect.
+    """
+    def bill(rate, qty, margin_cost, discount=0.0, tr=18.0):
+        gross = rate * qty
+        net = gross * (1 - discount / 100.0)
+        disc = gross - net
+        if margin_cost > 0.004:
+            bb = min(margin_cost, net)
+            margin = max(net - bb, 0.0)
+            base = margin / (1 + tr / 100.0)
+            tax = margin - base
+        else:
+            bb = 0.0
+            base = net / (1 + tr / 100.0)
+            tax = net - base
+        return dict(gross=gross, disc=disc, buyback=bb, taxable=base, tax=tax,
+                    total=gross - disc, grand=round(base + tax))
+
+    # the ordinary case must be untouched
+    b = bill(10000.0, 1, 0.0)
+    check("ordinary: taxable + tax is the total", round(b["taxable"] + b["tax"], 2), 10000.00)
+    check("ordinary: no buyback line", b["buyback"], 0.0)
+
+    # a margin sale at 9,770 against a buyback of 8,000
+    b = bill(9770.0, 1, 8000.0)
+    check("margin: the buyback is shown", b["buyback"], 8000.0)
+    check("margin: the taxable value is 1,500", round(b["taxable"], 2), 1500.00)
+    check("margin: the tax is 270", round(b["tax"], 2), 270.00)
+    check("margin: the rows add to the total",
+          round(b["taxable"] + b["tax"] + b["buyback"], 2), round(b["total"], 2))
+
+    # a loss: no tax at all, and the buyback still prints so the rows add up
+    b = bill(7000.0, 1, 8000.0)
+    check("loss: no taxable value", b["taxable"], 0.0)
+    check("loss: no tax", b["tax"], 0.0)
+    check("loss: the buyback still reconciles", round(b["taxable"] + b["tax"] + b["buyback"], 2), 7000.00)
+
+    # a bill mixing an ordinary phone and a margin phone
+    ordinary = bill(10000.0, 1, 0.0)
+    marg = bill(9770.0, 1, 8000.0)
+    total_taxable = ordinary["taxable"] + marg["taxable"]
+    total_tax = ordinary["tax"] + marg["tax"]
+    total_buyback = marg["buyback"]
+    total = ordinary["total"] + marg["total"]
+    check("mixed: the rows still add up", round(total_taxable + total_tax + total_buyback, 2), round(total, 2))
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -793,7 +849,8 @@ def main():
                test_rate_history_by_date,
                test_straddle_shows_the_credit_gap,
                test_margin_scheme_on_exchange,
-               test_trade_in_enters_stock_as_second_hand):
+               test_trade_in_enters_stock_as_second_hand,
+               test_margin_resale_keeps_the_bill_adding_up):
         fn()
     print()
     if FAIL:
