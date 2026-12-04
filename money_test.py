@@ -836,6 +836,39 @@ def test_margin_resale_keeps_the_bill_adding_up():
     check("mixed: the rows still add up", round(total_taxable + total_tax + total_buyback, 2), round(total, 2))
 
 
+def test_three_way_scheme_classifier():
+    """The Finance Act, 2026 changed this: a brand payout is no longer always non-taxable.
+
+    From the build spec: a GST tax credit note raises the reversal due; a commercial note does not;
+    a promotional service expects a tax invoice to be raised.
+    """
+    COMMERCIAL, GST_NOTE, PROMOTIONAL = "COMMERCIAL", "GST_NOTE", "PROMOTIONAL"
+
+    def reversal_due(claims):
+        return sum(a for kind, a, st in claims if kind == GST_NOTE and st != "CANCELLED")
+
+    def promo_due(claims):
+        return sum(a for kind, a, st in claims if kind == PROMOTIONAL and st != "CANCELLED")
+
+    claims = [
+        (COMMERCIAL, 5000.0, "ELIGIBLE"),
+        (GST_NOTE, 12000.0, "ELIGIBLE"),
+        (PROMOTIONAL, 3000.0, "ELIGIBLE"),
+    ]
+    check("a GST tax credit note raises the reversal", reversal_due(claims), 12000.0)
+    check("a commercial note does not", reversal_due([(COMMERCIAL, 5000.0, "ELIGIBLE")]), 0.0)
+    check("a promotional payment is not a reversal", reversal_due([(PROMOTIONAL, 3000.0, "ELIGIBLE")]), 0.0)
+    check("a promotional service expects an invoice", promo_due(claims), 3000.0)
+
+    # a cancelled claim counts for nothing
+    cancelled = [(GST_NOTE, 12000.0, "CANCELLED")]
+    check("a cancelled GST note raises nothing", reversal_due(cancelled), 0.0)
+
+    # the three kinds must never be confused for one another
+    check("commercial and GST note are different kinds", COMMERCIAL == GST_NOTE, False)
+    check("only one kind reverses credit", len([k for k in (COMMERCIAL, GST_NOTE, PROMOTIONAL) if k == GST_NOTE]), 1)
+
+
 def main():
     for fn in (test_discount, test_bill, test_finance, test_schemes, test_margin,
                test_import, test_ageing, test_price_list, test_gstr1, test_merge, test_source_agrees,
@@ -850,7 +883,8 @@ def main():
                test_straddle_shows_the_credit_gap,
                test_margin_scheme_on_exchange,
                test_trade_in_enters_stock_as_second_hand,
-               test_margin_resale_keeps_the_bill_adding_up):
+               test_margin_resale_keeps_the_bill_adding_up,
+               test_three_way_scheme_classifier):
         fn()
     print()
     if FAIL:

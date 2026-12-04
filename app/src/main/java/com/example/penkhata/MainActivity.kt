@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.77 · P3.1c"
+const val APP_VERSION = "9.78 · P3.2"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "",
@@ -2538,6 +2538,12 @@ fun SchemeScreen() {
     var editing by remember { mutableStateOf<Scheme?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var schemesLoaded by remember { mutableStateOf(false) }
+    val reversal by produceState(initialValue = 0.0, reload) {
+        value = withContext(Dispatchers.IO) { reversalDue(ctx, Long.MIN_VALUE, Long.MAX_VALUE) }
+    }
+    val promo by produceState(initialValue = 0.0, reload) {
+        value = withContext(Dispatchers.IO) { promotionalDue(ctx, Long.MIN_VALUE, Long.MAX_VALUE) }
+    }
     val schemes by produceState(initialValue = emptyList<Scheme>(), reload) {
         value = withContext(Dispatchers.IO) { loadSchemes(ctx) }
         schemesLoaded = true
@@ -2573,6 +2579,7 @@ fun SchemeScreen() {
         var needsImei by remember { mutableStateOf(editing?.needsImei ?: false) }
         var noCombine by remember { mutableStateOf(editing?.noCombine ?: "") }
         var settleBy by remember { mutableStateOf(editing?.settleBy ?: "Credit note") }
+        var settlement by remember { mutableStateOf(editing?.settlement ?: "COMMERCIAL") }
         var modelsTxt by remember { mutableStateOf(editing?.models?.joinToString("\n") { it.modelCode + " = " + it.perUnit.toInt() + (if(it.modelName.isNotBlank() && it.modelName != it.modelCode) " | " + it.modelName else "") } ?: "") }
 
         AlertDialog(
@@ -2633,6 +2640,24 @@ fun SchemeScreen() {
                     }
                 }
                 Text("Dealer share comes out of your margin - the brand does not pay it.", fontSize = 10.sp, color = Color(0xFFB26A00))
+                Spacer(Modifier.height(6.dp))
+                Text("What the brand sends decides the tax", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                SETTLE_KINDS.forEach { (k, label) ->
+                    val on = settlement == k
+                    Row(Modifier.fillMaxWidth().clickable { settlement = k }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(if(on) "\u25cf" else "\u25cb", fontSize = 13.sp, color = Color(0xFF2E7D32),
+                            modifier = Modifier.padding(end = 6.dp))
+                        Text(label, fontSize = 11.sp, fontWeight = if(on) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+                Text(if(settlement == "GST_NOTE")
+                        "The brand has reduced tax on their side, so you must give back the matching input credit in GSTR-3B."
+                     else if(settlement == "PROMOTIONAL")
+                        "The brand is paying for a service, so you must raise a tax invoice for it - they will claim credit on that."
+                     else
+                        "No GST adjustment. Your input credit stays exactly as it is.",
+                    fontSize = 10.sp, color = Color.Gray)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = needsImei, onCheckedChange = { needsImei = it })
                     Text("Needs the IMEI uploaded in the period", fontSize = 11.sp)
@@ -2661,6 +2686,7 @@ fun SchemeScreen() {
                     targetAmtTxt.toDoubleOrNull() ?: 0.0, 0.0, 0L, editing?.claimedAmt ?: 0.0,
                     editing?.status ?: "OPEN", editing?.note ?: "", sl,
                     planNo.trim(), dealerShareTxt.toDoubleOrNull() ?: 0.0, needsImei, noCombine.trim(), settleBy,
+                    settlement,
                     modelList)
                 scope.launch {
                     withContext(Dispatchers.IO) { saveScheme(ctx, rec) }
@@ -2878,6 +2904,22 @@ fun SchemeScreen() {
             Divider(color = Color(0x14000000))
         }
         if(!schemesLoaded) LoadingRow("Reading the schemes...")
+        if(reversal > 0.5 || promo > 0.5) Card(Modifier.fillMaxWidth().padding(top = 6.dp)) { Column(Modifier.padding(10.dp)) {
+            Text("WHAT THE BRANDS HAVE SENT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF465046))
+            if(reversal > 0.5) {
+                Text("\u26a0 GST tax credit notes on \u20b9" + inr(reversal), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB26A00))
+                Text("The brand has reduced tax on their side. Accept these in IMS and reverse the matching input credit in GSTR-3B.",
+                    fontSize = 10.sp, color = Color.Gray)
+            }
+            if(promo > 0.5) {
+                Text("Promotional service payments \u20b9" + inr(promo), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1565C0),
+                    modifier = Modifier.padding(top = 4.dp))
+                Text("These are payment for a service. Raise a tax invoice for them - the brand will claim credit on that.",
+                    fontSize = 10.sp, color = Color.Gray)
+            }
+            Text("A commercial credit note needs nothing: your input credit stays intact.", fontSize = 10.sp, color = Color.Gray,
+                modifier = Modifier.padding(top = 4.dp))
+        } }
         if(schemes.isEmpty() && schemesLoaded) {
             Text("No schemes yet.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
             Text("Add one when a brand announces an offer: the plan number, the period, the model codes and the payout per unit. " +
@@ -8472,7 +8514,7 @@ val BACKUP_TABLES: List<Pair<String, List<String>>> = listOf(
         "downUpi","financed","dbd","dbdMode","disbursed","status","note","createdMs","settlementUtr","receivedAmt","settledDate"),
     "settlements" to listOf("utr","bank","date","amount","mode","note","createdMs"),
     "schemes" to listOf("id","name","brand","kind","scope","fromMs","toMs","perUnit","targetQty","targetAmt",
-        "companyShare","claimByMs","claimedAmt","status","note","planNo","dealerShare","needsImei","noCombine","settleBy"),
+        "companyShare","claimByMs","claimedAmt","status","note","planNo","dealerShare","needsImei","noCombine","settleBy","settlement"),
     "scheme_models" to listOf("id","schemeId","modelCode","modelName","perUnit"),
     "scheme_claims" to listOf("id","schemeId","billMs","inv","day","modelCode","imei","qty","amount","status","note","createdMs"),
     "price_drops" to listOf("id","sku","model","oldDp","newDp","effectiveMs","heldUnits","claimAmt","note","createdMs"),
@@ -8807,12 +8849,47 @@ fun loadMargin(ctx: Context, fromMs: Long, toMs: Long): MarginReport {
 // rules, count what qualifies, and show what is earned but not yet claimed.
 data class SchemeSlab(val fromQty: Double, val toQty: Double, val perUnit: Double)
 data class SchemeModel(val modelCode: String, val modelName: String, val perUnit: Double)
+// What the brand sends decides what the dealer must do. Three kinds, and only one of them
+// changes the tax.
+//   COMMERCIAL   a commercial credit note, no GST adjustment - do nothing, credit stays intact
+//   GST_NOTE     a GST tax credit note - accept in IMS and reverse the matching input credit
+//   PROMOTIONAL  payment for branding, exhibitions or campaigns - raise a tax invoice for it
+val SETTLE_KINDS = listOf(
+    "COMMERCIAL" to "Commercial note - no GST",
+    "GST_NOTE" to "GST tax credit note - reverse credit",
+    "PROMOTIONAL" to "Promotional service - raise an invoice")
+
+fun settleLabel(k: String): String = SETTLE_KINDS.firstOrNull { it.first == k }?.second ?: k
+
+// The input credit that has to be given back because a brand sent a GST tax credit note.
+fun reversalDue(ctx: Context, fromMs: Long, toMs: Long): Double {
+    return try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT IFNULL(SUM(c.amount),0) FROM scheme_claims c JOIN schemes s ON s.id = c.schemeId " +
+            "WHERE s.settlement = 'GST_NOTE' AND c.billMs >= ? AND c.billMs < ? AND IFNULL(c.status,'') <> 'CANCELLED'",
+            arrayOf(fromMs.toString(), toMs.toString())).use { c -> if(c.moveToNext()) c.getDouble(0) else 0.0 }
+    } catch(e: Exception) { noteLoadError("reversal", e); 0.0 }
+}
+
+// Schemes that expect a tax invoice to be raised, because the brand paid for a service.
+fun promotionalDue(ctx: Context, fromMs: Long, toMs: Long): Double {
+    return try {
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT IFNULL(SUM(c.amount),0) FROM scheme_claims c JOIN schemes s ON s.id = c.schemeId " +
+            "WHERE s.settlement = 'PROMOTIONAL' AND c.billMs >= ? AND c.billMs < ? AND IFNULL(c.status,'') <> 'CANCELLED'",
+            arrayOf(fromMs.toString(), toMs.toString())).use { c -> if(c.moveToNext()) c.getDouble(0) else 0.0 }
+    } catch(e: Exception) { noteLoadError("promotional", e); 0.0 }
+}
+
 data class Scheme(val id: Long, val name: String, val brand: String, val kind: String, val scope: String,
                   val fromMs: Long, val toMs: Long, val perUnit: Double, val targetQty: Double, val targetAmt: Double,
                   val companyShare: Double, val claimByMs: Long, val claimedAmt: Double, val status: String,
                   val note: String, val slabs: List<SchemeSlab> = emptyList(),
                   val planNo: String = "", val dealerShare: Double = 0.0, val needsImei: Boolean = false,
                   val noCombine: String = "", val settleBy: String = "Credit note",
+                  // what the brand sends decides what the dealer must do. The Finance Act, 2026
+                  // changed this: a payout is no longer always non-taxable.
+                  val settlement: String = "COMMERCIAL",
                   val models: List<SchemeModel> = emptyList())
 
 val SCHEME_KINDS = listOf("SLAB" to "Volume slabs", "FLAT" to "Per unit, flat", "TARGET" to "Target",
@@ -8834,7 +8911,8 @@ fun loadSchemes(ctx: Context): List<Scheme> {
         db(ctx).readableDatabase.rawQuery("SELECT id, IFNULL(name,''), IFNULL(brand,''), IFNULL(kind,'SLAB'), IFNULL(scope,''), " +
             "IFNULL(fromMs,0), IFNULL(toMs,0), IFNULL(perUnit,0), IFNULL(targetQty,0), IFNULL(targetAmt,0), " +
             "IFNULL(companyShare,0), IFNULL(claimByMs,0), IFNULL(claimedAmt,0), IFNULL(status,'OPEN'), IFNULL(note,''), " +
-            "IFNULL(planNo,''), IFNULL(dealerShare,0), IFNULL(needsImei,0), IFNULL(noCombine,''), IFNULL(settleBy,'Credit note') " +
+            "IFNULL(planNo,''), IFNULL(dealerShare,0), IFNULL(needsImei,0), IFNULL(noCombine,''), IFNULL(settleBy,'Credit note'), " +
+            "IFNULL(settlement,'COMMERCIAL') " +
             "FROM schemes ORDER BY toMs DESC", null).use { c ->
             while(c.moveToNext()) {
                 val id = c.getLong(0)
@@ -8842,7 +8920,8 @@ fun loadSchemes(ctx: Context): List<Scheme> {
                     c.getString(4) ?: "", c.getLong(5), c.getLong(6), c.getDouble(7), c.getDouble(8), c.getDouble(9),
                     c.getDouble(10), c.getLong(11), c.getDouble(12), c.getString(13) ?: "OPEN", c.getString(14) ?: "",
                     slabs[id] ?: emptyList(), c.getString(15) ?: "", c.getDouble(16), c.getInt(17) != 0,
-                    c.getString(18) ?: "", c.getString(19) ?: "Credit note", models[id] ?: emptyList()))
+                    c.getString(18) ?: "", c.getString(19) ?: "Credit note",
+                    c.getString(20) ?: "COMMERCIAL", models[id] ?: emptyList()))
             }
         }
     } catch(e: Exception) { }
@@ -8858,6 +8937,7 @@ fun saveScheme(ctx: Context, s: Scheme): Long {
         cv.put("claimByMs", s.claimByMs); cv.put("claimedAmt", s.claimedAmt); cv.put("status", s.status); cv.put("note", s.note)
         cv.put("planNo", s.planNo); cv.put("dealerShare", s.dealerShare); cv.put("needsImei", if(s.needsImei) 1 else 0)
         cv.put("noCombine", s.noCombine); cv.put("settleBy", s.settleBy)
+        cv.put("settlement", s.settlement)
         val dbh = db(ctx).writableDatabase
         val id = if(s.id > 0) { dbh.update("schemes", cv, "id = ?", arrayOf(s.id.toString())); s.id }
                  else dbh.insert("schemes", null, cv)
@@ -10247,7 +10327,8 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
         super.onOpen(db)
         healColumns(db, "schemes", listOf(
             "planNo" to "TEXT DEFAULT ''", "dealerShare" to "REAL DEFAULT 0", "needsImei" to "INTEGER DEFAULT 0",
-            "noCombine" to "TEXT DEFAULT ''", "settleBy" to "TEXT DEFAULT 'Credit note'"))
+            "noCombine" to "TEXT DEFAULT ''", "settleBy" to "TEXT DEFAULT 'Credit note'",
+            "settlement" to "TEXT DEFAULT 'COMMERCIAL'"))
         healColumns(db, "stock", listOf("marginScheme" to "INTEGER DEFAULT 0"))
         healColumns(db, "bills", listOf("posState" to "TEXT DEFAULT ''",
             "bPan" to "TEXT DEFAULT ''", "form97" to "INTEGER DEFAULT 0"))
@@ -10350,7 +10431,8 @@ class PenDb(ctx: Context) : android.database.sqlite.SQLiteOpenHelper(ctx, "penkh
                 companyShare REAL DEFAULT 0, claimByMs INTEGER DEFAULT 0, claimedAmt REAL DEFAULT 0,
                 status TEXT DEFAULT 'OPEN', note TEXT DEFAULT '',
                 planNo TEXT DEFAULT '', dealerShare REAL DEFAULT 0, needsImei INTEGER DEFAULT 0,
-                noCombine TEXT DEFAULT '', settleBy TEXT DEFAULT 'Credit note')""")
+                noCombine TEXT DEFAULT '', settleBy TEXT DEFAULT 'Credit note',
+                settlement TEXT DEFAULT 'COMMERCIAL')""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_slabs(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 schemeId INTEGER, fromQty REAL DEFAULT 0, toQty REAL DEFAULT 0, perUnit REAL DEFAULT 0)""")
             safeExec(db, """CREATE TABLE IF NOT EXISTS scheme_models(id INTEGER PRIMARY KEY AUTOINCREMENT,
