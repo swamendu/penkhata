@@ -96,7 +96,7 @@ import java.util.zip.ZipOutputStream
 // it, and locking then would replace the screen holding the pending result.
 var pickerInFlight by mutableStateOf(false)
 
-const val APP_VERSION = "9.63 · lazy finance"
+const val APP_VERSION = "9.64 · grn lazy"
 
 data class InvItem(val desc: String, val serial: String, val hsn: String, val qty: Double, val rate: Double, val unit: String, val taxRate: Double, val discount: Double = 0.0,
                    val brand: String = "", val cls: String = "")
@@ -2776,7 +2776,7 @@ fun MarginScreen() {
         }}
 
         if(report.noCost > 0) Card(Modifier.fillMaxWidth().padding(top = 8.dp)) { Row(Modifier.padding(10.dp)) {
-            Text("\\u26a0 " + report.noCost + " of " + report.bills + " bills carry no cost, so their margin shows as 100%. " +
+            Text("\u26a0 " + report.noCost + " of " + report.bills + " bills carry no cost, so their margin shows as 100%. " +
                  "Imported history has no purchase price - set it on the stock, or read this report only for bills made here.",
                 fontSize = 11.sp, color = Color(0xFFB26A00))
         }}
@@ -5720,7 +5720,8 @@ fun GrnScreen(onDone: () -> Unit) {
         return
     }
 
-    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+    LazyColumn(Modifier.padding(16.dp)) {
+        item { Column {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text("RECEIVED (GRN)", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { onDone() }) { Text("BACK") }
@@ -5734,7 +5735,8 @@ fun GrnScreen(onDone: () -> Unit) {
             Text("A GRN is made from a distributor's challan: Stock, then Received, then NEW RECEIPT.",
                 fontSize = 12.sp, color = Color.Gray)
         }
-        grns.forEach { g ->
+        } }
+        items(grns) { g ->
             Card(Modifier.padding(vertical = 4.dp)) { Column(Modifier.padding(12.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     Text(g.no, fontWeight = FontWeight.Bold)
@@ -6252,7 +6254,11 @@ fun PurchaseScreen(onDone: () -> Unit) {
     var lines by remember { mutableStateOf(listOf<PurchaseLine>()) }
     var saving by remember { mutableStateOf(false) }
     val dists by produceState(initialValue = emptyList<Distributor>(), ctx) { value = withContext(Dispatchers.IO) { loadDistributors(ctx) } }
-    val recent by produceState(initialValue = emptyList<Purchase>(), ctx) { value = withContext(Dispatchers.IO) { loadPurchases(ctx) } }
+    var purchLoaded by remember { mutableStateOf(false) }
+    val recent by produceState(initialValue = emptyList<Purchase>(), ctx) {
+        value = withContext(Dispatchers.IO) { loadPurchases(ctx) }
+        purchLoaded = true
+    }
 
     if(pickDist) AlertDialog(
         onDismissRequest = { pickDist = false },
@@ -6271,6 +6277,7 @@ fun PurchaseScreen(onDone: () -> Unit) {
             Text("PURCHASE", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { onDone() }) { Text("BACK") }
         }
+        if(!purchLoaded) LoadingRow("Reading past purchases...")
         Card(Modifier.padding(vertical = 5.dp)) { Column(Modifier.padding(10.dp)) {
             Button(onClick = { pickDist = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(if(dist.isBlank()) "CHOOSE DISTRIBUTOR" else dist)
