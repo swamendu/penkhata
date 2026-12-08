@@ -1,32 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Rupee mark, centred in the 66dp adaptive-icon safe zone -->
+<!-- PenKhata launcher icon. The khata: a ledger with the rupee on its cover. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:pathData="M36,36 H72"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <path
-        android:pathData="M36,48 H72"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <path
-        android:pathData="M48,36 V56"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <path
-        android:pathData="M48,56 L68,74"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="7.5"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M32.00,22.00 H76.00 A6.00,6.00 0 0 1 82.00,28.00 V80.00 A6.00,6.00 0 0 1 76.00,86.00 H32.00 A6.00,6.00 0 0 1 26.00,80.00 V28.00 A6.00,6.00 0 0 1 32.00,22.00 Z" android:fillColor="#FFFFFF" />
+    <path android:pathData="M46.90,43.20 H69.10" android:strokeColor="#FFFFFF" android:strokeWidth="5.00"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M46.90,51.00 H69.10" android:strokeColor="#FFFFFF" android:strokeWidth="5.00"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M53.80,43.20 V56.40" android:strokeColor="#FFFFFF" android:strokeWidth="5.00"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M53.80,56.40 L68.80,67.20" android:strokeColor="#FFFFFF" android:strokeWidth="5.00"
+        android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
 </vector>
